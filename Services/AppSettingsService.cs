@@ -34,6 +34,7 @@ public class AppSettingsService
     public const string KeyEwmaDecayS = "lb_ewma_decay_s";                // EWMA time-decay τ to baseline
     public const string KeyLbStickyFactor = "lb_sticky_factor";           // hysteresis: stay on last service unless score > best × factor
     public const string KeyRateLimitEnabled = "rl_enabled";               // master switch for LimitConfig
+    public const string KeyAllowOpenGateway = "allow_open_gateway";       // explicit anonymous data-plane opt-in
 
     // Default upstream request timeout when a service has no TimeoutSeconds set.
     // The named HttpClient has no timeout of its own, so this is the only bound.
@@ -117,6 +118,7 @@ public class AppSettingsService
     /// upstream prompt caches. 1.0 = off (pure best-score + RR). Default 2.0.</summary>
     public double LbStickyFactor => GetD(KeyLbStickyFactor, 2.0, 1.0, 100.0);
     public bool RateLimitEnabled => GetB(KeyRateLimitEnabled, true);
+    public bool AllowOpenGateway => GetB(KeyAllowOpenGateway, false);
 
     /// <summary>Fallback upstream timeout (seconds) when a service's LimitConfig has none.</summary>
     public int RequestTimeoutDefaultS => GetI(KeyRequestTimeoutDefaultS, 120, 5, 3600);

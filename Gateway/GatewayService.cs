@@ -160,7 +160,7 @@ public class GatewayService
             // Acquire the in-flight/concurrency/rate slot for this attempt. If the
             // service just hit its cap between selection and now, skip to the next
             // candidate rather than queue. Exit() releases it in the finally below.
-            if (!st.TryEnter(lim)) { capacitySkipped++; continue; }
+            if (!st.TryEnter(lim, out var lease)) { capacitySkipped++; continue; }
 
             var provider = _registry.Create(svc);
             ApplyRedirect(req, svc, model);
@@ -223,7 +223,7 @@ public class GatewayService
             }
             finally
             {
-                st.Exit();   // always release the in-flight/concurrency slot
+                lease!.Dispose();   // always release the exact lease acquired above
             }
         }
         // lastErr == null with candidates present means every candidate refused
@@ -321,6 +321,7 @@ public class GatewayService
         ServiceEntity? activeSvc = null;
         ModelEntity? activeModel = null;
         ServiceRuntimeState? activeState = null;
+        ServiceRuntimeState.RuntimeLease? activeLease = null;
         // Linked source of the WINNING attempt — survives into Phase 2 so client
         // cancellation (and the mid-stream idle timeout) always propagates into
         // the provider's reads. Disposed in Phase 2's finally.
@@ -333,7 +334,7 @@ public class GatewayService
             var lim = svc.GetLimit();
             // Acquire the in-flight/concurrency/rate slot for the winning provider.
             // Skip (don't queue) a service that hit its cap between selection and now.
-            if (!st.TryEnter(lim)) { capacitySkipped++; continue; }
+            if (!st.TryEnter(lim, out var lease)) { capacitySkipped++; continue; }
 
             var provider = _registry.Create(svc);
             ApplyRedirect(req, svc, model);
@@ -354,6 +355,7 @@ public class GatewayService
                 activeSvc = svc;
                 activeModel = model;
                 activeState = st;
+                activeLease = lease;
                 // Adaptive feedback: record TTFT into the EWMA and close the breaker.
                 var ttft0 = ElapsedMs(sw);
                 st.ObserveSample(ttft0, lb);
@@ -376,7 +378,7 @@ public class GatewayService
                 // (effCt-only cancellation = our first-chunk timeout → still Hard.)
                 if (ex is OperationCanceledException && ct.IsCancellationRequested)
                 {
-                    st.Exit();
+                    lease!.Dispose();
                     attemptCts.Dispose();
                     await iter.DisposeAsync();
                     iter = null;
@@ -385,7 +387,7 @@ public class GatewayService
                 lastErr = ex;
                 var kind = Classify(ex);
                 ApplyToBreaker(st, kind, lb);
-                st.Exit();                                  // release the slot for the failed attempt
+                lease!.Dispose();                                  // release the exact failed-attempt lease
                 _log.LogWarning(ex, "stream provider {Type} failed pre-stream for {Model} ({Kind})", svc.ProviderType, req.Model, kind);
                 // Notify service state change (breaker may have opened)
                 _notifications?.Broadcast("service-state", new() { Service = svc.Name });
@@ -473,7 +475,7 @@ public class GatewayService
         }
         finally
         {
-            activeState.Exit();          // guaranteed release on every exit path
+            activeLease?.Dispose();      // guaranteed release on every exit path
             await iter.DisposeAsync();   // guaranteed dispose (was clean-end-only before)
             liveCts?.Dispose();
         }
@@ -654,12 +656,12 @@ public class GatewayService
         {
             var st = _states.Get(svc.Id);
             var lim = svc.GetLimit();
-            if (!st.TryEnter(lim)) { capacitySkipped++; continue; }
+            if (!st.TryEnter(lim, out var lease)) { capacitySkipped++; continue; }
 
             var provider = _registry.Create(svc);
             if (provider is not IEmbeddingProvider embedder)
             {
-                st.Exit();
+                lease!.Dispose();
                 continue;
             }
 
@@ -725,7 +727,7 @@ public class GatewayService
             }
             finally
             {
-                st.Exit();
+                lease!.Dispose();
             }
         }
         throw lastErr ?? (capacitySkipped > 0

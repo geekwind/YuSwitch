@@ -935,6 +935,7 @@ public static class AdminEndpoints
             [AppSettingsService.KeyEwmaDecayS] = settings.EwmaDecayS.ToString(System.Globalization.CultureInfo.InvariantCulture),
             [AppSettingsService.KeyLbStickyFactor] = settings.LbStickyFactor.ToString(System.Globalization.CultureInfo.InvariantCulture),
             [AppSettingsService.KeyRateLimitEnabled] = settings.RateLimitEnabled ? "true" : "false",
+            [AppSettingsService.KeyAllowOpenGateway] = settings.AllowOpenGateway ? "true" : "false",
             [AppSettingsService.KeyUsageLogRetentionDays] = settings.UsageLogRetentionDays.ToString(),
         }, AdminJsonOpts);
 
@@ -969,6 +970,7 @@ public static class AdminEndpoints
             AppSettingsService.KeyEwmaDecayS,
             AppSettingsService.KeyLbStickyFactor,
             AppSettingsService.KeyRateLimitEnabled,
+            AppSettingsService.KeyAllowOpenGateway,
             AppSettingsService.KeyUsageLogRetentionDays,
         };
         var batch = new Dictionary<string, string>();
