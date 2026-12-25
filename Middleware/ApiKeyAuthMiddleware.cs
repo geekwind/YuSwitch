@@ -16,6 +16,7 @@ public class ApiKeyAuthMiddleware
     private readonly ConfigService _config;
     private readonly ApiKeyLimiter _limiter;
     private readonly ILogger<ApiKeyAuthMiddleware> _log;
+    private readonly BillingService _billing;
 
     // snake_case to match OpenAI error envelope: {"error":{"message":...,"type":...}}
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -25,9 +26,9 @@ public class ApiKeyAuthMiddleware
     };
 
     public ApiKeyAuthMiddleware(RequestDelegate next, ConfigService config,
-        ApiKeyLimiter limiter, ILogger<ApiKeyAuthMiddleware> log)
+        ApiKeyLimiter limiter, ILogger<ApiKeyAuthMiddleware> log, BillingService billing)
     {
-        _next = next; _config = config; _limiter = limiter; _log = log;
+        _next = next; _config = config; _limiter = limiter; _log = log; _billing = billing;
     }
 
     public async Task InvokeAsync(HttpContext ctx)
@@ -63,6 +64,12 @@ public class ApiKeyAuthMiddleware
         // a concrete key matched (open mode has nothing to enforce).
         if (key is not null)
         {
+            var balance = await _billing.PreflightAsync(key, ctx.RequestAborted);
+            if (!balance.Allowed)
+            {
+                await WriteError(ctx, 402, "insufficient_quota", balance.Error ?? "insufficient balance");
+                return;
+            }
             var check = await _limiter.CheckAsync(key, ctx.Connection.RemoteIpAddress, ctx.RequestAborted);
             if (!check.Allowed)
             {
@@ -76,6 +83,7 @@ public class ApiKeyAuthMiddleware
 
         // model-level permission checked in the endpoint once body is parsed.
         ctx.Items["ApiKey"] = apiKey;
+        ctx.Items["ApiKeyEntity"] = key;
         ctx.Items["ApiKeyName"] = key?.Name ?? "open";
         await _next(ctx);
     }

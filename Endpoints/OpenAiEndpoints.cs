@@ -31,7 +31,7 @@ public static class OpenAiEndpoints
     }
 
     private static async Task<IResult> HandleChatCompletion(
-        HttpContext ctx, GatewayService gw, ConfigService config, CancellationToken ct)
+        HttpContext ctx, GatewayService gw, ConfigService config, BillingService billing, CancellationToken ct)
     {
         // Read the raw body once: keep the bytes so the provider can forward
         // them verbatim (or patch the model field) instead of re-serializing
@@ -62,11 +62,13 @@ public static class OpenAiEndpoints
 
         if (!CheckModelPermission(ctx, config, req.Model))
             return Error(403, "model not allowed for this api key", "invalid_request_error");
+        var preflight = await billing.PreflightAsync(ctx.Items["ApiKeyEntity"] as Data.Entities.ApiKeyEntity, ct);
+        if (!preflight.Allowed) return Error(402, preflight.Error ?? "insufficient balance", "insufficient_quota");
 
         if (req.Stream)
-            return await StreamResponse(ctx, gw, req, apiKeyName, ct);
+            return await StreamResponse(ctx, gw, req, apiKeyName, ctx.Items["ApiKeyEntity"] as Data.Entities.ApiKeyEntity, billing, config, ctx.Request.Headers["X-Request-Id"].FirstOrDefault() ?? Guid.NewGuid().ToString("N"), ct);
         else
-            return await NonStreamResponse(gw, req, apiKeyName, ct);
+            return await NonStreamResponse(gw, req, apiKeyName, ctx.Items["ApiKeyEntity"] as Data.Entities.ApiKeyEntity, billing, config, ctx.Request.Headers["X-Request-Id"].FirstOrDefault() ?? Guid.NewGuid().ToString("N"), ct);
     }
 
     /// <summary>Headers to forward to upstream (whitelist, like sub2api).</summary>
@@ -86,11 +88,16 @@ public static class OpenAiEndpoints
     }
 
     private static async Task<IResult> NonStreamResponse(
-        GatewayService gw, ChatRequest req, string apiKeyName, CancellationToken ct)
+        GatewayService gw, ChatRequest req, string apiKeyName, Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
     {
         try
         {
             var resp = await gw.ChatAsync(req, apiKeyName, ct);
+            if (key?.UserId is not null)
+            {
+                var charge = await billing.ChargeAsync(key, req.ClientModel, resp.Usage, config, requestId, true, ct);
+                if (!charge.Charged && charge.Status == "insufficient_balance") return Error(402, "insufficient balance", "insufficient_quota");
+            }
             // No model-alias rewrite happened → forward the upstream JSON bytes
             // verbatim (zero re-serialization, unknown fields preserved).
             if (resp.RawPayload is not null)
@@ -118,7 +125,7 @@ public static class OpenAiEndpoints
     }
 
     private static async Task<IResult> StreamResponse(
-        HttpContext ctx, GatewayService gw, ChatRequest req, string apiKeyName, CancellationToken ct)
+        HttpContext ctx, GatewayService gw, ChatRequest req, string apiKeyName, Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
     {
         // Materialize the first chunk BEFORE starting SSE, so pre-stream failures
         // (unknown model, all services at capacity, upstream 4xx/5xx) get their
@@ -151,13 +158,16 @@ public static class OpenAiEndpoints
         }
 
         await SseWriter.StartSseAsync(ctx.Response);
+        Usage? finalUsage = first?.Usage;
         try
         {
             if (first is not null)
                 await SseWriter.WriteChunkAsync(ctx.Response, first, ct);
             while (await iter.MoveNextAsync())
-                await SseWriter.WriteChunkAsync(ctx.Response, iter.Current, ct);
+            { if (iter.Current.Usage is { } u) finalUsage = u; await SseWriter.WriteChunkAsync(ctx.Response, iter.Current, ct); }
             await SseWriter.WriteDoneAsync(ctx.Response, ct);
+            if (key?.UserId is not null && finalUsage is not null)
+                await billing.ChargeAsync(key, req.ClientModel, finalUsage, config, requestId, true, ct);
             return Results.Empty;
         }
         catch (UpstreamException ex)

@@ -174,6 +174,7 @@ builder.Services.AddDbContextFactory<AppDbContext>(opt =>
 // --- Config + usage services ---
 builder.Services.AddSingleton<ConfigService>();
 builder.Services.AddSingleton<UserService>();
+builder.Services.AddSingleton<BillingService>();
 builder.Services.AddSingleton<UsageService>();
 builder.Services.AddSingleton<AppSettingsService>();
 builder.Services.AddSingleton<AppVersionService>();
