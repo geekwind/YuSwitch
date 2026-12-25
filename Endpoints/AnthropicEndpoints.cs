@@ -50,13 +50,16 @@ public static class AnthropicEndpoints
         chatReq.SessionId = ctx.Request.Headers["X-Session-Id"].FirstOrDefault();
         chatReq.ExtraHeaders = ExtractForwardableHeaders(ctx.Request.Headers);
         var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
+        var key = ctx.Items["ApiKeyEntity"] as YuSwitch.Data.Entities.ApiKeyEntity;
+        var billing = ctx.RequestServices.GetRequiredService<BillingService>();
+        var requestId = ctx.Request.Headers["X-Request-Id"].FirstOrDefault() ?? Guid.NewGuid().ToString("N");
 
         try
         {
             if (anthropicReq.Stream == true)
-                return await StreamAnthropic(ctx, gw, chatReq, anthropicReq, apiKeyName, ct);
+                return await StreamAnthropic(ctx, gw, chatReq, anthropicReq, apiKeyName, key, billing, config, requestId, ct);
             else
-                return await NonStreamAnthropic(gw, chatReq, anthropicReq, apiKeyName, ct);
+                return await NonStreamAnthropic(gw, chatReq, anthropicReq, apiKeyName, key, billing, config, requestId, ct);
         }
         catch (ModelNotFoundException ex) when (!ctx.Response.HasStarted)
         {
@@ -86,7 +89,7 @@ public static class AnthropicEndpoints
 
     private static async Task<IResult> NonStreamAnthropic(
         GatewayService gw, ChatRequest chatReq, AnthropicRequest anthropicReq,
-        string apiKeyName, CancellationToken ct)
+        string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
     {
         try
         {
@@ -115,7 +118,7 @@ public static class AnthropicEndpoints
 
     private static async Task<IResult> StreamAnthropic(
         HttpContext ctx, GatewayService gw, ChatRequest chatReq,
-        AnthropicRequest anthropicReq, string apiKeyName, CancellationToken ct)
+        AnthropicRequest anthropicReq, string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
     {
         // Materialize the first chunk BEFORE starting SSE, so pre-stream failures
         // (unknown model, all services at capacity, upstream 4xx/5xx) get their
@@ -863,3 +866,7 @@ public class AnthropicTool
     public string? Description { get; set; }
     public JsonDocument? InputSchema { get; set; }
 }
+
+
+
+

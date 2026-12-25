@@ -59,12 +59,15 @@ public static class ResponsesEndpoints
         chatReq.SessionId = ctx.Request.Headers["X-Session-Id"].FirstOrDefault();
         chatReq.ExtraHeaders = ExtractForwardableHeaders(ctx.Request.Headers);
         var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
+        var key = ctx.Items["ApiKeyEntity"] as YuSwitch.Data.Entities.ApiKeyEntity;
+        var billing = ctx.RequestServices.GetRequiredService<BillingService>();
+        var requestId = ctx.Request.Headers["X-Request-Id"].FirstOrDefault() ?? Guid.NewGuid().ToString("N");
 
         try
         {
             if (req.Stream == true)
-                return await StreamResponses(ctx, gw, chatReq, req, apiKeyName, ct);
-            return await NonStreamResponses(gw, chatReq, req, apiKeyName, ct);
+                return await StreamResponses(ctx, gw, chatReq, req, apiKeyName, key, billing, config, requestId, ct);
+            return await NonStreamResponses(gw, chatReq, req, apiKeyName, key, billing, config, requestId, ct);
         }
         catch (ModelNotFoundException ex) when (!ctx.Response.HasStarted)
         {
@@ -93,7 +96,7 @@ public static class ResponsesEndpoints
 
     private static async Task<IResult> NonStreamResponses(
         GatewayService gw, ChatRequest chatReq, ResponsesRequest req,
-        string apiKeyName, CancellationToken ct)
+        string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
     {
         var resp = await gw.ChatAsync(chatReq, apiKeyName, ct);
         return Results.Json(ChatToResponses(resp, req), JsonOpts);
@@ -444,7 +447,7 @@ public static class ResponsesEndpoints
     /// </summary>
     private static async Task<IResult> StreamResponses(
         HttpContext ctx, GatewayService gw, ChatRequest chatReq,
-        ResponsesRequest req, string apiKeyName, CancellationToken ct)
+        ResponsesRequest req, string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
     {
         await SseWriter.StartSseAsync(ctx.Response);
 
@@ -779,3 +782,7 @@ public class ResponsesReasoning
     public string? Effort { get; set; }   // minimal/low/medium/high
     public string? Summary { get; set; }  // auto/concise/detailed
 }
+
+
+
+
