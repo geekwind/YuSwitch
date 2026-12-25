@@ -16,6 +16,9 @@ public class AppDbContext : DbContext
     public DbSet<ApiKeyEntity> ApiKeys => Set<ApiKeyEntity>();
     public DbSet<UsageLogEntity> UsageLogs => Set<UsageLogEntity>();
     public DbSet<SettingEntity> Settings => Set<SettingEntity>();
+    public DbSet<UserEntity> Users => Set<UserEntity>();
+    public DbSet<UserSessionEntity> UserSessions => Set<UserSessionEntity>();
+    public DbSet<CreditLedgerEntry> CreditLedger => Set<CreditLedgerEntry>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -40,7 +43,13 @@ public class AppDbContext : DbContext
         {
             e.HasIndex(x => x.KeyValue).IsUnique();
             e.HasIndex(x => x.Enabled);
+            e.HasIndex(x => x.UserId);
+            e.HasOne(x => x.OwnerUser).WithMany(x => x.ApiKeys).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.SetNull);
         });
+
+        b.Entity<UserEntity>(e => { e.HasIndex(x => x.Email).IsUnique(); e.HasIndex(x => x.Username).IsUnique(); });
+        b.Entity<UserSessionEntity>(e => { e.HasIndex(x => x.TokenHash).IsUnique(); e.HasIndex(x => new { x.UserId, x.ExpiresAt }); });
+        b.Entity<CreditLedgerEntry>(e => { e.HasIndex(x => new { x.UserId, x.CreatedAt }); });
 
         b.Entity<UsageLogEntity>(e =>
         {

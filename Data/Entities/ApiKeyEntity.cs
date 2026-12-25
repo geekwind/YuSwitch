@@ -19,6 +19,8 @@ public class ApiKeyEntity
     public string Name { get; set; } = "";
 
     public bool Enabled { get; set; } = true;
+    public int? UserId { get; set; }
+    public UserEntity? OwnerUser { get; set; }
 
     /// <summary>Comma-separated allowed model names, or "*" for all.</summary>
     [MaxLength(2048)]

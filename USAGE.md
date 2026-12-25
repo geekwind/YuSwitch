@@ -259,3 +259,7 @@ git push origin v1.0.0
 ```
 
 GitHub Action 会自动构建 5 个平台版本并发布到 Release。
+
+## 公网客户端 API
+
+`/client/auth/register` 和 `/client/auth/login` 提供自助账户闭环。密码使用 PBKDF2-SHA256 哈希，登录通过 HttpOnly `ys_session` cookie，注册会自动创建绑定账户的 `sk-user-*` key。`/client/account`、`/client/models` 和 `/client/usage-logs` 只返回当前用户的脱敏数据。余额使用整数最小货币单位，真实支付、邮件验证和 OAuth 暂未接入，充值应由受信任管理端或未来支付适配器写入账本。

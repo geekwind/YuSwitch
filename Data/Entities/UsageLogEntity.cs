@@ -14,6 +14,11 @@ public class UsageLogEntity
 
     [MaxLength(64)]
     public string ApiKeyName { get; set; } = "";
+    public int? UserId { get; set; }
+    public int? ApiKeyId { get; set; }
+    public long Cost { get; set; }
+    public string RequestId { get; set; } = "";
+    public string BillingStatus { get; set; } = "unbilled";
 
     [MaxLength(128)]
     public string Model { get; set; } = "";

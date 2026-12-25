@@ -41,6 +41,10 @@ public class ModelEntity
     public bool SupportsTools { get; set; } = true;
     public bool SupportsReasoning { get; set; } = false;
     public bool SupportsEmbeddings { get; set; } = false;
+    public decimal InputPricePer1M { get; set; }
+    public decimal OutputPricePer1M { get; set; }
+    public decimal CacheReadPricePer1M { get; set; }
+    public string Currency { get; set; } = "USD";
 
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 

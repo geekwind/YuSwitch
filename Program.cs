@@ -173,6 +173,7 @@ builder.Services.AddDbContextFactory<AppDbContext>(opt =>
 
 // --- Config + usage services ---
 builder.Services.AddSingleton<ConfigService>();
+builder.Services.AddSingleton<UserService>();
 builder.Services.AddSingleton<UsageService>();
 builder.Services.AddSingleton<AppSettingsService>();
 builder.Services.AddSingleton<AppVersionService>();
@@ -332,6 +333,18 @@ using (var scope = app.Services.CreateScope())
         // fresh DBs, which already get the index via the EF model configuration).
         await db.Database.ExecuteSqlRawAsync(
             """CREATE INDEX IF NOT EXISTS "IX_UsageLogs_Timestamp" ON "UsageLogs" ("Timestamp");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "Users" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "Email" TEXT NOT NULL, "Username" TEXT NOT NULL DEFAULT '', "PasswordHash" TEXT NOT NULL, "Balance" INTEGER NOT NULL DEFAULT 0, "TotalSpent" INTEGER NOT NULL DEFAULT 0, "Status" TEXT NOT NULL DEFAULT 'active', "Enabled" INTEGER NOT NULL DEFAULT 1, "EmailVerified" INTEGER NOT NULL DEFAULT 0, "CreatedAt" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_Users_Email" ON "Users" ("Email");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "UserSessions" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "UserId" INTEGER NOT NULL, "TokenHash" TEXT NOT NULL, "ExpiresAt" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, "IpAddress" TEXT NULL, "RevokedAt" TEXT NULL, FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE);""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_UserSessions_TokenHash" ON "UserSessions" ("TokenHash");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "CreditLedger" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "UserId" INTEGER NOT NULL, "AmountCents" INTEGER NOT NULL, "Kind" TEXT NOT NULL, "Reference" TEXT NOT NULL, "Note" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE);""");
+        await AddColumnIfMissingAsync(db, "ApiKeys", "UserId", "INTEGER NULL");
+        await AddColumnIfMissingAsync(db, "Users", "Username", "TEXT NOT NULL DEFAULT ''");
+        await AddColumnIfMissingAsync(db, "Users", "Balance", "INTEGER NOT NULL DEFAULT 0");
+        await AddColumnIfMissingAsync(db, "Users", "TotalSpent", "INTEGER NOT NULL DEFAULT 0");
+        await AddColumnIfMissingAsync(db, "Users", "Status", "TEXT NOT NULL DEFAULT 'active'");
+        foreach (var col in new[] { ("UserId", "INTEGER NULL"), ("ApiKeyId", "INTEGER NULL"), ("Cost", "INTEGER NOT NULL DEFAULT 0"), ("RequestId", "TEXT NOT NULL DEFAULT ''"), ("BillingStatus", "TEXT NOT NULL DEFAULT 'unbilled'") }) await AddColumnIfMissingAsync(db, "UsageLogs", col.Item1, col.Item2);
+        foreach (var col in new[] { ("InputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("OutputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("CacheReadPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("Currency", "TEXT NOT NULL DEFAULT 'USD'") }) await AddColumnIfMissingAsync(db, "Models", col.Item1, col.Item2);
         // Add UpstreamModel to existing UsageLogs tables (no-op on fresh DBs).
         await AddColumnIfMissingAsync(db, "UsageLogs", "UpstreamModel", "TEXT NOT NULL DEFAULT ''");
         // Cache/reasoning usage columns added later — migrate older DBs that
@@ -417,6 +430,7 @@ app.UseMiddleware<ApiKeyAuthMiddleware>();
 app.MapOpenAiEndpoints();
 app.MapAnthropicEndpoints();
 app.MapResponsesEndpoints();
+app.MapAuthEndpoints();
 
 // Health endpoints for k8s/docker probes. "app"/"version" also let the
 // desktop shell recognize an already-running instance on the same port.
