@@ -345,6 +345,8 @@ using (var scope = app.Services.CreateScope())
         await AddColumnIfMissingAsync(db, "Users", "TotalSpent", "INTEGER NOT NULL DEFAULT 0");
         await AddColumnIfMissingAsync(db, "Users", "Status", "TEXT NOT NULL DEFAULT 'active'");
         foreach (var col in new[] { ("UserId", "INTEGER NULL"), ("ApiKeyId", "INTEGER NULL"), ("Cost", "INTEGER NOT NULL DEFAULT 0"), ("RequestId", "TEXT NOT NULL DEFAULT ''"), ("BillingStatus", "TEXT NOT NULL DEFAULT 'unbilled'") }) await AddColumnIfMissingAsync(db, "UsageLogs", col.Item1, col.Item2);
+        await db.Database.ExecuteSqlRawAsync("""DELETE FROM "UsageLogs" WHERE "RequestId" <> '' AND "Id" NOT IN (SELECT MIN("Id") FROM "UsageLogs" WHERE "RequestId" <> '' GROUP BY "RequestId");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_UsageLogs_RequestId" ON "UsageLogs" ("RequestId") WHERE "RequestId" <> '';""");
         foreach (var col in new[] { ("InputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("OutputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("CacheReadPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("Currency", "TEXT NOT NULL DEFAULT 'USD'") }) await AddColumnIfMissingAsync(db, "Models", col.Item1, col.Item2);
         // Add UpstreamModel to existing UsageLogs tables (no-op on fresh DBs).
         await AddColumnIfMissingAsync(db, "UsageLogs", "UpstreamModel", "TEXT NOT NULL DEFAULT ''");

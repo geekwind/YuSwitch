@@ -56,6 +56,7 @@ public class AppDbContext : DbContext
             e.HasIndex(x => x.Timestamp);
             e.HasIndex(x => x.Model);
             e.HasIndex(x => x.ApiKeyName);
+            e.HasIndex(x => x.RequestId).IsUnique().HasFilter("RequestId <> ''");
         });
 
         b.Entity<SettingEntity>(e =>

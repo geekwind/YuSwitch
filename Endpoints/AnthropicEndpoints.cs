@@ -346,6 +346,8 @@ public static class AnthropicEndpoints
 
             await WriteEventAsync(ctx.Response, "message_stop",
                 new { type = "message_stop" }, ct);
+            if (key?.UserId is not null && inputTokens > 0 && outputTokens > 0)
+                await billing.ChargeAsync(key, chatReq.ClientModel, new Usage { PromptTokens = inputTokens, CompletionTokens = outputTokens, TotalTokens = inputTokens + outputTokens }, config, requestId, true, ct);
             await ctx.Response.Body.FlushAsync(ct);
             return Results.Empty;
         }

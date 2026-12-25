@@ -610,6 +610,8 @@ public static class ResponsesEndpoints
                 type = "response.completed", sequence_number = seq++,
                 response = BuildResponseObject(responseId, createdAt, "completed", req, completedItems, UsageObject(usage)),
             });
+            if (key?.UserId is not null && usage is not null && usage.TotalTokens > 0)
+                await billing.ChargeAsync(key, chatReq.ClientModel, usage, config, requestId, true, ct);
             await ctx.Response.Body.FlushAsync(ct);
             return Results.Empty;
         }
