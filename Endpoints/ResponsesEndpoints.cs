@@ -451,6 +451,20 @@ public static class ResponsesEndpoints
         HttpContext ctx, GatewayService gw, ChatRequest chatReq,
         ResponsesRequest req, string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
     {
+        await using var upstream = gw.StreamAsync(chatReq, apiKeyName, ct).GetAsyncEnumerator(ct);
+        StreamChunk firstChunk;
+        try
+        {
+            if (!await upstream.MoveNextAsync())
+                return Error(502, "upstream returned an empty stream", "upstream_error");
+            firstChunk = upstream.Current;
+        }
+        catch (ModelNotFoundException ex) { return Error(404, ex.Message, "invalid_request_error"); }
+        catch (ServiceCapacityException ex) { return Error(503, ex.Message, "server_error"); }
+        catch (UpstreamException ex) { return UpstreamErrorPassthrough(ex); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Results.Empty; }
+        catch (Exception ex) { return Error(500, ex.Message, "server_error"); }
+
         await SseWriter.StartSseAsync(ctx.Response);
 
         var responseId = "resp_" + Guid.NewGuid().ToString("N");
@@ -513,7 +527,14 @@ public static class ResponsesEndpoints
                 response = BuildResponseObject(responseId, createdAt, "in_progress", req, new(), null),
             });
 
-            await foreach (var chunk in gw.StreamAsync(chatReq, apiKeyName, ct))
+            async IAsyncEnumerable<StreamChunk> ReplayFirst()
+            {
+                yield return firstChunk;
+                while (await upstream.MoveNextAsync())
+                    yield return upstream.Current;
+            }
+
+            await foreach (var chunk in ReplayFirst())
             {
                 if (chunk.Usage is { } u) usage = u;
                 if (chunk.Choices is null || chunk.Choices.Count == 0) continue;

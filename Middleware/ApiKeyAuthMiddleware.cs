@@ -14,9 +14,9 @@ public class ApiKeyAuthMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly ConfigService _config;
+    private readonly AppSettingsService _settings;
     private readonly ApiKeyLimiter _limiter;
     private readonly ILogger<ApiKeyAuthMiddleware> _log;
-    private readonly BillingService _billing;
 
     // snake_case to match OpenAI error envelope: {"error":{"message":...,"type":...}}
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -25,10 +25,10 @@ public class ApiKeyAuthMiddleware
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    public ApiKeyAuthMiddleware(RequestDelegate next, ConfigService config,
-        ApiKeyLimiter limiter, ILogger<ApiKeyAuthMiddleware> log, BillingService billing)
+    public ApiKeyAuthMiddleware(RequestDelegate next, ConfigService config, AppSettingsService settings,
+        ApiKeyLimiter limiter, ILogger<ApiKeyAuthMiddleware> log)
     {
-        _next = next; _config = config; _limiter = limiter; _log = log; _billing = billing;
+        _next = next; _config = config; _settings = settings; _limiter = limiter; _log = log;
     }
 
     public async Task InvokeAsync(HttpContext ctx)
@@ -64,12 +64,6 @@ public class ApiKeyAuthMiddleware
         // a concrete key matched (open mode has nothing to enforce).
         if (key is not null)
         {
-            var balance = await _billing.PreflightAsync(key, ctx.RequestAborted);
-            if (!balance.Allowed)
-            {
-                await WriteError(ctx, path, 402, "insufficient_quota", balance.Error ?? "insufficient balance");
-                return;
-            }
             var check = await _limiter.CheckAsync(key, ctx.Connection.RemoteIpAddress, ctx.RequestAborted);
             if (!check.Allowed)
             {
@@ -83,7 +77,6 @@ public class ApiKeyAuthMiddleware
 
         // model-level permission checked in the endpoint once body is parsed.
         ctx.Items["ApiKey"] = apiKey;
-        ctx.Items["ApiKeyEntity"] = key;
         ctx.Items["ApiKeyName"] = key?.Name ?? "open";
         await _next(ctx);
     }
@@ -104,8 +97,11 @@ public class ApiKeyAuthMiddleware
     }
 
     private static bool IsGatewayPath(string path) =>
-        path.StartsWith("/v1/") || path.StartsWith("/v1beta/") ||
-        path == "/chat/completions" || path == "/messages" || path == "/responses";
+        path.StartsWith("/v1/", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/v1beta/", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/chat/completions", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/messages", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/responses", StringComparison.OrdinalIgnoreCase);
 
     private static string? ExtractApiKey(HttpRequest req)
     {
@@ -120,8 +116,9 @@ public class ApiKeyAuthMiddleware
     private (bool valid, Data.Entities.ApiKeyEntity? key) ValidateKey(string? apiKey)
     {
         var snap = _config.Snapshot;
-        // No keys configured at all → open (matches legacy behavior).
-        if (snap.ApiKeys.Count == 0) return (true, null);
+        // Anonymous mode is an explicit opt-in. A fresh or externally bound
+        // instance must fail closed until an API key is configured.
+        if (snap.ApiKeys.Count == 0) return (_settings.AllowOpenGateway, null);
 
         if (string.IsNullOrEmpty(apiKey)) return (false, null);
         var key = snap.ApiKeys.FirstOrDefault(k =>

@@ -57,7 +57,7 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
             var path = "/v1/models?limit=100";
             if (!string.IsNullOrEmpty(afterId))
                 path += $"&after_id={afterId}";
-            var (req, _) = BuildRequest(path, new { }, stream: false);
+            var (req, _) = BuildRequest(path, new { }, stream: false, method: HttpMethod.Get);
             using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
@@ -651,11 +651,11 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
 
     // --- http ---
 
-    private (HttpRequestMessage req, string payload) BuildRequest(string path, object payload, bool stream)
+    private (HttpRequestMessage req, string payload) BuildRequest(string path, object payload, bool stream, HttpMethod? method = null)
     {
         var json = JsonSerializer.Serialize(payload, JsonOpts);
         var url = $"{_baseUrl}{path}";
-        var req = new HttpRequestMessage(HttpMethod.Post, url);
+        var req = new HttpRequestMessage(method ?? HttpMethod.Post, url);
         if (!string.IsNullOrEmpty(_apiKey))
             req.Headers.Add("x-api-key", _apiKey);
         // anthropic-version header required by Claude API.
@@ -664,7 +664,8 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
         // x-stainless-*, etc.) passed via ChatRequest.ExtraHeaders from the
         // endpoint layer — mirroring OpenAIProvider.SetHeaders.
         ForwardExtraHeaders(req);
-        req.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        if (req.Method != HttpMethod.Get)
+            req.Content = new StringContent(json, Encoding.UTF8, "application/json");
         if (stream)
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         return (req, json);

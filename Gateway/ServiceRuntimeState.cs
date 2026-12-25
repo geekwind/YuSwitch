@@ -144,29 +144,44 @@ public sealed class ServiceRuntimeState
     /// <summary>Try to enter: take a concurrency slot (if capped), a QPS token and a
     /// QPM token (if configured), then count in-flight. All-or-nothing — any
     /// refusal releases what was taken. Caller MUST pair a true result with Exit().</summary>
-    public bool TryEnter(LimitConfig lim)
+    public bool TryEnter(LimitConfig lim, out RuntimeLease? lease)
     {
+        lease = null;
+        SemaphoreSlim? acquiredSem = null;
         // Concurrency cap (≤0 = unlimited).
         if (lim.Concurrency > 0)
         {
             var sem = GetOrCreateSem((int)lim.Concurrency);
             if (!sem.Wait(0)) return false;                          // at cap → excluded, not queued
+            acquiredSem = sem;
         }
-        if (lim.Qps > 0 && !GetQpsBucket(lim.Qps).TryTake()) { ReleaseConcurrency(); return false; }
-        if (lim.Qpm > 0 && !GetQpmBucket(lim.Qpm).TryTake()) { ReleaseConcurrency(); return false; }
+        if (lim.Qps > 0 && !GetQpsBucket(lim.Qps).TryTake()) { acquiredSem?.Release(); return false; }
+        if (lim.Qpm > 0 && !GetQpmBucket(lim.Qpm).TryTake()) { acquiredSem?.Release(); return false; }
         Interlocked.Increment(ref _inFlight);
+        lease = new RuntimeLease(this, acquiredSem);
         return true;
     }
 
     /// <summary>Release the in-flight slot + concurrency semaphore. Must be called
     /// exactly once per successful TryEnter, on every exit path (finally).</summary>
-    public void Exit()
+    public void Exit(RuntimeLease lease)
     {
         Interlocked.Decrement(ref _inFlight);
-        ReleaseConcurrency();
+        lease.Semaphore?.Release();
     }
 
-    private void ReleaseConcurrency() => _concSem?.Release();        // null-safe (uncapped → no-op)
+    public sealed class RuntimeLease : IDisposable
+    {
+        private ServiceRuntimeState? _owner;
+        internal readonly SemaphoreSlim? Semaphore;
+        internal RuntimeLease(ServiceRuntimeState owner, SemaphoreSlim? semaphore)
+        { _owner = owner; Semaphore = semaphore; }
+        public void Dispose()
+        {
+            var owner = Interlocked.Exchange(ref _owner, null);
+            if (owner is not null) owner.Exit(this);
+        }
+    }
 
     /// <summary>Non-destructive peek: is a QPS token available? Used to filter
     /// candidates; the real consume happens on the chosen attempt's TryEnter.</summary>

@@ -142,10 +142,16 @@ public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
                                     || delta.ValueKind != JsonValueKind.Object)
                                     continue;
                                 var sc = new StreamChoice();
+                                if (c.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String)
+                                    sc.FinishReason = fr.GetString();
                                 if (delta.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
                                     sc.Delta.Content = content.GetString();
                                 if (delta.TryGetProperty("reasoning_content", out var rc) && rc.ValueKind == JsonValueKind.String)
                                     sc.Delta.ReasoningContent = rc.GetString();
+                                if (delta.TryGetProperty("role", out var role) && role.ValueKind == JsonValueKind.String)
+                                    sc.Delta.Role = role.GetString();
+                                if (delta.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+                                    sc.Delta.ToolCalls = tcs.Deserialize<List<ToolCall>>(JsonOpts);
                                 chunk.Choices ??= new List<StreamChoice>();
                                 chunk.Choices.Add(sc);
                             }

@@ -101,9 +101,12 @@ public class AdminAuthMiddleware
     // /v1*, /chat/completions, /messages, /responses are the gateway data
     // plane (ApiKeyAuthMiddleware gates them); /health serves probes.
     private static bool IsExemptPath(string path) =>
-        path.StartsWith("/auth") || path.StartsWith("/client/") || path.StartsWith("/v1/") || path.StartsWith("/v1beta/") ||
-        path is "/chat/completions" or "/messages" or "/responses" ||
-        path.StartsWith("/health");
+        path.StartsWith("/v1/", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/v1beta/", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/chat/completions", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/messages", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/responses", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/health", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsLoopback(HttpContext ctx) =>
         ctx.Connection.RemoteIpAddress is { } ip &&
