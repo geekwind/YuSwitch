@@ -47,12 +47,51 @@ public class RuntimeAndProviderTests
     public async Task BillingService_ConcurrentChargesOnlyOneWins()
     {
         await using var dbf = new SqliteTestFactory();
-        await using (var db = await dbf.CreateDbContextAsync()) { await db.Database.EnsureCreatedAsync(); db.Users.Add(new UserEntity { Email = "c@example.com", Username = "c", PasswordHash = "x", Balance = 1 }); await db.SaveChangesAsync(); var u = await db.Users.SingleAsync(); db.ApiKeys.Add(new ApiKeyEntity { Name = "c", KeyValue = "sk-c", UserId = u.Id }); db.Services.Add(new ServiceEntity { Id = 1, Name = "s" }); db.Models.Add(new ModelEntity { ServiceId = 1, ModelName = "m", InputPricePer1M = 1_000_000 }); await db.SaveChangesAsync(); }
+        await using (var db = await dbf.CreateDbContextAsync()) { await db.Database.EnsureCreatedAsync(); db.Users.Add(new UserEntity { Email = "c@example.com", Username = "c", PasswordHash = "x", Balance = 3 }); await db.SaveChangesAsync(); var u = await db.Users.SingleAsync(); db.ApiKeys.Add(new ApiKeyEntity { Name = "c", KeyValue = "sk-c", UserId = u.Id }); db.Services.Add(new ServiceEntity { Id = 1, Name = "s" }); db.Models.Add(new ModelEntity { ServiceId = 1, ModelName = "m", InputPricePer1M = 1_000_000 }); await db.SaveChangesAsync(); }
         var config = new ConfigService(dbf); await config.ReloadAsync(); var billing = new BillingService(dbf);
         await using var db2 = await dbf.CreateDbContextAsync(); var key = await db2.ApiKeys.SingleAsync();
-        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(i => billing.ChargeAsync(key, "m", new Usage { PromptTokens = 1, TotalTokens = 1 }, config, "concurrent-" + i, true, CancellationToken.None)));
-        Assert.Single(results, x => x.Status == "charged");
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => billing.ChargeAsync(key, "m", new Usage { PromptTokens = 1, TotalTokens = 1 }, config, "concurrent-" + i, true, CancellationToken.None)));
+        Assert.Equal(3, results.Count(x => x.Status == "charged"));
+        Assert.Equal(7, results.Count(x => x.Status == "insufficient_balance"));
     }
+    [Fact]
+    public async Task BillingService_ConcurrentDuplicateRequestIdCreatesOneChargeAndLog()
+    {
+        await using var dbf = new SqliteTestFactory();
+        await using (var db = await dbf.CreateDbContextAsync())
+        {
+            await db.Database.EnsureCreatedAsync();
+            db.Users.Add(new UserEntity { Email = "dup@example.com", Username = "dup", PasswordHash = "x", Balance = 10 });
+            await db.SaveChangesAsync();
+            var user = await db.Users.SingleAsync();
+            db.ApiKeys.Add(new ApiKeyEntity { Name = "dup", KeyValue = "sk-dup", UserId = user.Id });
+            db.Services.Add(new ServiceEntity { Id = 1, Name = "s" });
+            db.Models.Add(new ModelEntity { ServiceId = 1, ModelName = "m", InputPricePer1M = 1_000_000 });
+            await db.SaveChangesAsync();
+        }
+        var config = new ConfigService(dbf); await config.ReloadAsync();
+        var billing = new BillingService(dbf);
+        await using var db2 = await dbf.CreateDbContextAsync();
+        var key = await db2.ApiKeys.SingleAsync();
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ =>
+            billing.ChargeAsync(key, "m", new Usage { PromptTokens = 1, TotalTokens = 1 }, config, "same-request", true, CancellationToken.None)));
+        Assert.Single(results, x => x.Status == "charged");
+        Assert.Equal(9, results.Count(x => x.Status == "duplicate"));
+        await using var verify = await dbf.CreateDbContextAsync();
+        Assert.Single(await verify.UsageLogs.Where(x => x.RequestId == "same-request").ToListAsync());
+    }
+
+    [Fact]
+    public async Task ApiKeyLimiter_QpmAllowsOnlyConfiguredBurstUnderConcurrency()
+    {
+        var limiter = new ApiKeyLimiter(new ThrowingDbContextFactory());
+        var key = new ApiKeyEntity { Id = 42, Name = "limited", KeyValue = "sk-limited", QpmLimit = 3 };
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ =>
+            limiter.CheckAsync(key, IPAddress.Loopback, CancellationToken.None)));
+        Assert.Equal(3, results.Count(x => x.Allowed));
+        Assert.Equal(7, results.Count(x => !x.Allowed && x.Status == 429));
+    }
+
     [Fact]
     public void ConcurrencyLease_ReleasesTheSemaphoreItAcquiredAfterHotChange()
     {

@@ -910,6 +910,7 @@ public static class AdminEndpoints
             [AppSettingsService.KeyLogoValue] = settings.LogoValue,
             // listen_host/port take effect only after a restart, but return the
             // stored value so the UI can show what's currently configured.
+            [AppSettingsService.KeyClientBaseUrl] = settings.ClientBaseUrl,
             [AppSettingsService.KeyListenHost] = settings.ListenHost,
             [AppSettingsService.KeyListenPort] = settings.ListenPort.ToString(),
             // Never return the admin token itself — only a masked marker so the
@@ -950,6 +951,7 @@ public static class AdminEndpoints
             AppSettingsService.KeySubtitle,
             AppSettingsService.KeyLogoType,
             AppSettingsService.KeyLogoValue,
+            AppSettingsService.KeyClientBaseUrl,
             AppSettingsService.KeyListenHost,
             AppSettingsService.KeyListenPort,
             AppSettingsService.KeyAdminToken,

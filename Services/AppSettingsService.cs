@@ -18,6 +18,9 @@ public class AppSettingsService
 
     // Listen address/port — read once at startup before Kestrel binds, so a
     // change only takes effect after a full app restart (see /admin/system/restart).
+    public const string KeyClientBaseUrl = "client_base_url";
+    public const string DefaultClientBaseUrl = "https://maas.em248.com";
+
     public const string KeyListenHost = "listen_host";
     public const string KeyListenPort = "listen_port";
     public const string DefaultListenHost = "localhost";
@@ -83,6 +86,18 @@ public class AppSettingsService
     /// <summary>Logo rendering mode: auto (monogram), emoji, or image (data URI).</summary>
     public string LogoType => Get(KeyLogoType, "auto");
     public string LogoValue => Get(KeyLogoValue, "");
+
+    /// <summary>Public client-facing gateway base URL shown to integrations.</summary>
+    public string ClientBaseUrl
+    {
+        get
+        {
+            var raw = Get(KeyClientBaseUrl, DefaultClientBaseUrl)?.Trim();
+            return Uri.TryCreate(raw, UriKind.Absolute, out var uri) &&
+                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+                ? uri.ToString().TrimEnd('/') : DefaultClientBaseUrl;
+        }
+    }
 
     /// <summary>Bind host for Kestrel (localhost / 127.0.0.1 / 0.0.0.0 / + / IP). Falls back to localhost.</summary>
     public string ListenHost
