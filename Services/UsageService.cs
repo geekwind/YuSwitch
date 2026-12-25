@@ -118,6 +118,13 @@ public class UsageService : IDisposable
             try
             {
                 await using var db = await _dbf.CreateDbContextAsync();
+                // BillingService writes charged rows synchronously in its SQLite
+                // transaction. GatewayService may enqueue the same request's
+                // observability row later, so RequestId is the idempotency fence.
+                // Keep the durable billing row and avoid a second insert.
+                if (!string.IsNullOrEmpty(e.RequestId) &&
+                    await db.UsageLogs.AnyAsync(x => x.RequestId == e.RequestId))
+                    continue;
                 db.UsageLogs.Add(e);
                 await db.SaveChangesAsync();
                 consecutiveFailures = 0;

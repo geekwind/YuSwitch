@@ -42,6 +42,17 @@ public class RuntimeAndProviderTests
             var u = await db.Users.SingleAsync(); Assert.Equal(9, u.Balance); Assert.Single(await db.UsageLogs.ToListAsync());
         }
     }
+
+    [Fact]
+    public async Task BillingService_ConcurrentChargesOnlyOneWins()
+    {
+        await using var dbf = new SqliteTestFactory();
+        await using (var db = await dbf.CreateDbContextAsync()) { await db.Database.EnsureCreatedAsync(); db.Users.Add(new UserEntity { Email = "c@example.com", Username = "c", PasswordHash = "x", Balance = 1 }); await db.SaveChangesAsync(); var u = await db.Users.SingleAsync(); db.ApiKeys.Add(new ApiKeyEntity { Name = "c", KeyValue = "sk-c", UserId = u.Id }); db.Services.Add(new ServiceEntity { Id = 1, Name = "s" }); db.Models.Add(new ModelEntity { ServiceId = 1, ModelName = "m", InputPricePer1M = 1_000_000 }); await db.SaveChangesAsync(); }
+        var config = new ConfigService(dbf); await config.ReloadAsync(); var billing = new BillingService(dbf);
+        await using var db2 = await dbf.CreateDbContextAsync(); var key = await db2.ApiKeys.SingleAsync();
+        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(i => billing.ChargeAsync(key, "m", new Usage { PromptTokens = 1, TotalTokens = 1 }, config, "concurrent-" + i, true, CancellationToken.None)));
+        Assert.Single(results, x => x.Status == "charged");
+    }
     [Fact]
     public void ConcurrencyLease_ReleasesTheSemaphoreItAcquiredAfterHotChange()
     {
@@ -131,7 +142,7 @@ public class RuntimeAndProviderTests
         var req = new ResponsesRequest { Model = "missing-model", Stream = true };
         var chat = new ChatRequest { Model = req.Model, Stream = true };
         var method = typeof(ResponsesEndpoints).GetMethod("StreamResponses", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var task = (Task<IResult>)method.Invoke(null, new object[] { ctx, gateway, chat, req, "open", null, new BillingService(dbf), config, "test-request", CancellationToken.None })!;
+        var task = (Task<IResult>)method.Invoke(null!, new object[] { ctx, gateway, chat, req, "open", (ApiKeyEntity?)null, new BillingService(dbf), config, "test-request", CancellationToken.None })!;
         var result = await task;
         await result.ExecuteAsync(ctx);
         Assert.Equal(404, ctx.Response.StatusCode);
@@ -178,5 +189,7 @@ file sealed class SqliteTestFactory : IDbContextFactory<YuSwitch.Data.AppDbConte
     public Task<YuSwitch.Data.AppDbContext> CreateDbContextAsync(CancellationToken ct = default) => Task.FromResult(CreateDbContext());
     public ValueTask DisposeAsync() => _connection.DisposeAsync();
 }
+
+
 
 
