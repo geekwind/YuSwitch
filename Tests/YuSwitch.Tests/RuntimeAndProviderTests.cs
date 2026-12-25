@@ -1,10 +1,17 @@
 using System.Net;
 using System.Text;
+using System.Reflection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using YuSwitch.Endpoints;
 using YuSwitch.Data.Entities;
 using YuSwitch.Gateway;
 using YuSwitch.Models;
 using YuSwitch.Providers.OpenAI;
+using YuSwitch.Services;
 
 namespace YuSwitch.Tests;
 
@@ -34,7 +41,7 @@ public class RuntimeAndProviderTests
         await foreach (var chunk in provider.StreamAsync(request)) chunks.Add(chunk);
         Assert.Single(chunks);
         Assert.Equal("tool_calls", chunks[0].Choices![0].FinishReason);
-        Assert.Equal("web_search", chunks[0].Choices[0].Delta.ToolCalls![0].Function.Name);
+        Assert.Equal("web_search", chunks[0].Choices![0].Delta.ToolCalls![0].Function.Name);
     }
 
     [Fact]
@@ -49,6 +56,69 @@ public class RuntimeAndProviderTests
         Assert.Equal("claude-test", models[0].Id);
     }
 
+    [Fact]
+    public async Task ApiKeyAuth_RemoteWithoutKey_FailsClosedUnlessOpenGatewayEnabled()
+    {
+        var dbf = new ThrowingDbContextFactory();
+        var config = new ConfigService(dbf);
+        var settings = new AppSettingsService(dbf);
+        var limiter = new ApiKeyLimiter(dbf);
+        var nextCalled = false;
+        var middleware = new YuSwitch.Middleware.ApiKeyAuthMiddleware(
+            ctx => { nextCalled = true; return Task.CompletedTask; },
+            config, settings, limiter, NullLogger<YuSwitch.Middleware.ApiKeyAuthMiddleware>.Instance);
+
+        var denied = new DefaultHttpContext();
+        denied.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.2");
+        denied.Request.Path = "/v1/chat/completions";
+        await middleware.InvokeAsync(denied);
+        Assert.Equal(401, denied.Response.StatusCode);
+        Assert.False(nextCalled);
+
+        SetSettingsCache(settings, new Dictionary<string, string>
+        {
+            [AppSettingsService.KeyAllowOpenGateway] = "true"
+        });
+        nextCalled = false;
+        var allowed = new DefaultHttpContext();
+        allowed.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.2");
+        allowed.Request.Path = "/v1/chat/completions";
+        await middleware.InvokeAsync(allowed);
+        Assert.True(nextCalled);
+        Assert.Equal(200, allowed.Response.StatusCode);
+        Assert.Equal("open", allowed.Items["ApiKeyName"]);
+    }
+
+    [Fact]
+    public async Task ResponsesStream_UpstreamFailureBeforeFirstChunk_Returns404BeforeSseStarts()
+    {
+        var dbf = new ThrowingDbContextFactory();
+        var config = new ConfigService(dbf);
+        var settings = new AppSettingsService(dbf);
+        var registry = new YuSwitch.Providers.ProviderRegistry(new ServiceCollection().BuildServiceProvider());
+        using var usage = new UsageService(dbf, NullLogger<UsageService>.Instance, settings);
+        var webSearch = new WebSearchService(new EmptyHttpClientFactory(), settings, NullLogger<WebSearchService>.Instance);
+        var gateway = new GatewayService(registry, config, usage, settings, webSearch,
+            NullLogger<GatewayService>.Instance);
+        var ctx = new DefaultHttpContext();
+        ctx.Response.Body = new MemoryStream();
+        ctx.RequestServices = new ServiceCollection().AddLogging().AddMvcCore().Services.BuildServiceProvider();
+        var req = new ResponsesRequest { Model = "missing-model", Stream = true };
+        var chat = new ChatRequest { Model = req.Model, Stream = true };
+        var method = typeof(ResponsesEndpoints).GetMethod("StreamResponses", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var task = (Task<IResult>)method.Invoke(null, new object[] { ctx, gateway, chat, req, "open", CancellationToken.None })!;
+        var result = await task;
+        await result.ExecuteAsync(ctx);
+        Assert.Equal(404, ctx.Response.StatusCode);
+        Assert.False(ctx.Response.HasStarted && ctx.Response.ContentType == "text/event-stream");
+    }
+
+    private static void SetSettingsCache(AppSettingsService settings, Dictionary<string, string> values)
+    {
+        typeof(AppSettingsService).GetField("_cache", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(settings, values);
+    }
+
     private sealed class StubHandler(string body, HttpMethod? expectedMethod = null) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -59,5 +129,17 @@ public class RuntimeAndProviderTests
                 Content = new StringContent(body, Encoding.UTF8, "text/event-stream")
             });
         }
+    }
+
+    private sealed class ThrowingDbContextFactory : IDbContextFactory<YuSwitch.Data.AppDbContext>
+    {
+        public YuSwitch.Data.AppDbContext CreateDbContext() => throw new InvalidOperationException("DB not needed in this unit test");
+        public Task<YuSwitch.Data.AppDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("DB not needed in this unit test");
+    }
+
+    private sealed class EmptyHttpClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new StubHandler("{}"));
     }
 }
