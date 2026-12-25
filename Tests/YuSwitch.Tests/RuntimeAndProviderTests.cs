@@ -18,6 +18,31 @@ namespace YuSwitch.Tests;
 public class RuntimeAndProviderTests
 {
     [Fact]
+    public async Task BillingService_ChargesOnceAndRejectsInsufficientBalance()
+    {
+        await using var dbf = new SqliteTestFactory();
+        await using (var db = await dbf.CreateDbContextAsync())
+        {
+            await db.Database.EnsureCreatedAsync();
+            var user = new UserEntity { Email = "billing@example.com", Username = "billing", PasswordHash = "x", Balance = 10, Status = "active" };
+            var key = new ApiKeyEntity { Name = "user", KeyValue = "sk-user", UserId = 1 };
+            db.Users.Add(user); await db.SaveChangesAsync(); key.UserId = user.Id; db.ApiKeys.Add(key);
+            db.Services.Add(new ServiceEntity { Id = 1, Name = "svc", Enabled = true });
+            db.Models.Add(new ModelEntity { ServiceId = 1, ModelName = "test", Enabled = true, InputPricePer1M = 1_000_000 });
+            await db.SaveChangesAsync();
+        }
+        var config = new ConfigService(dbf); await config.ReloadAsync();
+        var billing = new BillingService(dbf);
+        await using (var db = await dbf.CreateDbContextAsync())
+        {
+            var key = await db.ApiKeys.SingleAsync();
+            var first = await billing.ChargeAsync(key, "test", new Usage { PromptTokens = 1, TotalTokens = 1 }, config, "req-1", true, CancellationToken.None);
+            var dup = await billing.ChargeAsync(key, "test", new Usage { PromptTokens = 1, TotalTokens = 1 }, config, "req-1", true, CancellationToken.None);
+            Assert.Equal("charged", first.Status); Assert.Equal("duplicate", dup.Status);
+            var u = await db.Users.SingleAsync(); Assert.Equal(9, u.Balance); Assert.Single(await db.UsageLogs.ToListAsync());
+        }
+    }
+    [Fact]
     public void ConcurrencyLease_ReleasesTheSemaphoreItAcquiredAfterHotChange()
     {
         var state = new ServiceRuntimeState(1);
@@ -66,7 +91,7 @@ public class RuntimeAndProviderTests
         var nextCalled = false;
         var middleware = new YuSwitch.Middleware.ApiKeyAuthMiddleware(
             ctx => { nextCalled = true; return Task.CompletedTask; },
-            config, settings, limiter, NullLogger<YuSwitch.Middleware.ApiKeyAuthMiddleware>.Instance);
+            config, settings, limiter, NullLogger<YuSwitch.Middleware.ApiKeyAuthMiddleware>.Instance, new BillingService(dbf));
 
         var denied = new DefaultHttpContext();
         denied.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.2");
@@ -106,7 +131,7 @@ public class RuntimeAndProviderTests
         var req = new ResponsesRequest { Model = "missing-model", Stream = true };
         var chat = new ChatRequest { Model = req.Model, Stream = true };
         var method = typeof(ResponsesEndpoints).GetMethod("StreamResponses", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var task = (Task<IResult>)method.Invoke(null, new object[] { ctx, gateway, chat, req, "open", CancellationToken.None })!;
+        var task = (Task<IResult>)method.Invoke(null, new object[] { ctx, gateway, chat, req, "open", null, new BillingService(dbf), config, "test-request", CancellationToken.None })!;
         var result = await task;
         await result.ExecuteAsync(ctx);
         Assert.Equal(404, ctx.Response.StatusCode);
@@ -143,3 +168,15 @@ public class RuntimeAndProviderTests
         public HttpClient CreateClient(string name) => new(new StubHandler("{}"));
     }
 }
+
+file sealed class SqliteTestFactory : IDbContextFactory<YuSwitch.Data.AppDbContext>, IAsyncDisposable
+{
+    private readonly Microsoft.Data.Sqlite.SqliteConnection _connection = new("Data Source=:memory:");
+    private readonly DbContextOptions<YuSwitch.Data.AppDbContext> _options;
+    public SqliteTestFactory() { _connection.Open(); _options = new DbContextOptionsBuilder<YuSwitch.Data.AppDbContext>().UseSqlite(_connection).Options; }
+    public YuSwitch.Data.AppDbContext CreateDbContext() => new(_options);
+    public Task<YuSwitch.Data.AppDbContext> CreateDbContextAsync(CancellationToken ct = default) => Task.FromResult(CreateDbContext());
+    public ValueTask DisposeAsync() => _connection.DisposeAsync();
+}
+
+
