@@ -67,7 +67,7 @@ public class ApiKeyAuthMiddleware
             var balance = await _billing.PreflightAsync(key, ctx.RequestAborted);
             if (!balance.Allowed)
             {
-                await WriteError(ctx, 402, "insufficient_quota", balance.Error ?? "insufficient balance");
+                await WriteError(ctx, path, 402, "insufficient_quota", balance.Error ?? "insufficient balance");
                 return;
             }
             var check = await _limiter.CheckAsync(key, ctx.Connection.RemoteIpAddress, ctx.RequestAborted);
