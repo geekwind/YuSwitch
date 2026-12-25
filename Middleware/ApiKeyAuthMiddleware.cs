@@ -17,6 +17,7 @@ public class ApiKeyAuthMiddleware
     private readonly AppSettingsService _settings;
     private readonly ApiKeyLimiter _limiter;
     private readonly ILogger<ApiKeyAuthMiddleware> _log;
+    private readonly BillingService _billing;
 
     // snake_case to match OpenAI error envelope: {"error":{"message":...,"type":...}}
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -26,9 +27,9 @@ public class ApiKeyAuthMiddleware
     };
 
     public ApiKeyAuthMiddleware(RequestDelegate next, ConfigService config, AppSettingsService settings,
-        ApiKeyLimiter limiter, ILogger<ApiKeyAuthMiddleware> log)
+        ApiKeyLimiter limiter, ILogger<ApiKeyAuthMiddleware> log, BillingService billing)
     {
-        _next = next; _config = config; _settings = settings; _limiter = limiter; _log = log;
+        _next = next; _config = config; _settings = settings; _limiter = limiter; _log = log; _billing = billing;
     }
 
     public async Task InvokeAsync(HttpContext ctx)
@@ -77,6 +78,7 @@ public class ApiKeyAuthMiddleware
 
         // model-level permission checked in the endpoint once body is parsed.
         ctx.Items["ApiKey"] = apiKey;
+        ctx.Items["ApiKeyEntity"] = key;
         ctx.Items["ApiKeyName"] = key?.Name ?? "open";
         await _next(ctx);
     }
@@ -127,3 +129,4 @@ public class ApiKeyAuthMiddleware
         return (true, key);
     }
 }
+

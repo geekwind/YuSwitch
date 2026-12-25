@@ -101,6 +101,8 @@ public class AdminAuthMiddleware
     // /v1*, /chat/completions, /messages, /responses are the gateway data
     // plane (ApiKeyAuthMiddleware gates them); /health serves probes.
     private static bool IsExemptPath(string path) =>
+        path.StartsWith("/client/", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/auth", StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith("/v1/", StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith("/v1beta/", StringComparison.OrdinalIgnoreCase) ||
         path.Equals("/chat/completions", StringComparison.OrdinalIgnoreCase) ||
@@ -156,3 +158,4 @@ public class AdminAuthMiddleware
         }
     }
 }
+
