@@ -99,6 +99,8 @@ public static class ResponsesEndpoints
         string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
     {
         var resp = await gw.ChatAsync(chatReq, apiKeyName, ct);
+        var charge = await billing.ChargeAsync(key, chatReq.ClientModel, resp.Usage, config, requestId, true, ct);
+        if (!charge.Charged && charge.Status == "insufficient_balance") return Error(402, "insufficient balance", "insufficient_quota");
         return Results.Json(ChatToResponses(resp, req), JsonOpts);
     }
 

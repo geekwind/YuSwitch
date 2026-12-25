@@ -94,6 +94,8 @@ public static class AnthropicEndpoints
         try
         {
             var resp = await gw.ChatAsync(chatReq, apiKeyName, ct);
+            var charge = await billing.ChargeAsync(key, chatReq.ClientModel, resp.Usage, config, requestId, true, ct);
+            if (!charge.Charged && charge.Status == "insufficient_balance") return AnthropicError(402, "insufficient balance", "insufficient_quota");
             return Results.Json(ChatToAnthropic(resp, anthropicReq), JsonOpts);
         }
         catch (ModelNotFoundException ex)
