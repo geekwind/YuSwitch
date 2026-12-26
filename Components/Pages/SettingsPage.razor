@@ -15,14 +15,14 @@
 </div>
 
 <div class="eg-settings">
-    <div class="eg-settings-tabs" role="tablist">
-        <button type="button" class="@TabClass("basic")" @onclick='() => activeTab = "basic"'>基础信息</button>
-        <button type="button" class="@TabClass("net")" @onclick='() => activeTab = "net"'>监听 · 网络</button>
-        <button type="button" class="@TabClass("update")" @onclick='() => activeTab = "update"'>检查更新</button>
-        <button type="button" class="@TabClass("websearch")" @onclick='() => activeTab = "websearch"'>联网搜索</button>
-        <button type="button" class="@TabClass("probe")" @onclick='() => activeTab = "probe"'>健康探测</button>
-        <button type="button" class="@TabClass("lb")" @onclick='() => activeTab = "lb"'>负载均衡 · 熔断</button>
-        <button type="button" class="@TabClass("backup")" @onclick='() => activeTab = "backup"'>配置备份</button>
+    <div class="eg-settings-tabs" role="tablist" aria-label="设置分类">
+        <button type="button" class="@TabClass("basic")" role="tab" aria-selected="@(activeTab == "basic")" aria-controls="sec-basic" @onclick='() => activeTab = "basic"'>基础信息</button>
+        <button type="button" class="@TabClass("net")" role="tab" aria-selected="@(activeTab == "net")" aria-controls="sec-net" @onclick='() => activeTab = "net"'>监听 · 网络</button>
+        <button type="button" class="@TabClass("update")" role="tab" aria-selected="@(activeTab == "update")" aria-controls="sec-update" @onclick='() => activeTab = "update"'>检查更新</button>
+        <button type="button" class="@TabClass("websearch")" role="tab" aria-selected="@(activeTab == "websearch")" aria-controls="sec-websearch" @onclick='() => activeTab = "websearch"'>联网搜索</button>
+        <button type="button" class="@TabClass("probe")" role="tab" aria-selected="@(activeTab == "probe")" aria-controls="sec-probe" @onclick='() => activeTab = "probe"'>健康探测</button>
+        <button type="button" class="@TabClass("lb")" role="tab" aria-selected="@(activeTab == "lb")" aria-controls="sec-lb" @onclick='() => activeTab = "lb"'>负载均衡 · 熔断</button>
+        <button type="button" class="@TabClass("backup")" role="tab" aria-selected="@(activeTab == "backup")" aria-controls="sec-backup" @onclick='() => activeTab = "backup"'>配置备份</button>
     </div>
 
     <div class="eg-settings-body">
@@ -87,8 +87,8 @@
                     <div class="eg-drawer-foot" style="border-top:none;border-bottom:1px solid var(--eg-border);padding-left:0;padding-right:0;margin-top:20px">
                         <span class="eg-hint">保存后立即更新界面外观</span>
                         <span class="eg-drawer-foot-btns">
-                            <button class="btn btn-outline-secondary" @onclick="Reset" disabled="@saving">恢复默认</button>
-                            <button class="btn btn-primary" @onclick="Save" disabled="@saving">
+                            <button type="button" class="btn btn-outline-secondary" aria-label="恢复基础设置默认值" @onclick="Reset" disabled="@saving">恢复默认</button>
+                            <button type="button" class="btn btn-primary" @onclick="Save" disabled="@saving">
                                 @if (saving) { <span class="spinner-border spinner-border-sm"></span> } else { <text>保存</text> }
                             </button>
                         </span>
@@ -131,7 +131,7 @@
                                    @bind="adminToken" placeholder="@(adminTokenSet ? "已设置（留空保持不变）" : "未设置（本机访问无需令牌）")" />
                             @if (adminTokenSet)
                             {
-                                <button class="btn btn-outline-secondary btn-sm" style="margin-top:1px" @onclick="ClearToken" disabled="@saving">清除令牌</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" style="margin-top:1px" aria-label="清除管理令牌" @onclick="ClearToken" disabled="@saving">清除令牌</button>
                             }
                         </div>
                         <span class="eg-hint">
@@ -145,7 +145,7 @@
                     <div class="eg-drawer-foot" style="border-top:none;border-bottom:1px solid var(--eg-border);padding-left:0;padding-right:0">
                         <span></span>
                         <span class="eg-drawer-foot-btns">
-                            <button class="btn btn-primary" @onclick="Save" disabled="@(saving || restarting)">
+                            <button type="button" class="btn btn-primary" @onclick="Save" disabled="@(saving || restarting)">
                                 @if (saving) { <span class="spinner-border spinner-border-sm"></span> } else { <text>保存</text> }
                             </button>
                             <button class="btn btn-outline-primary" @onclick="Restart" disabled="@(saving || restarting)">
@@ -207,7 +207,7 @@
                                    @bind="wsTavilyKey" placeholder="@(wsTavilyKeySet ? "已设置（留空保持不变）" : "未设置（留空则禁用网关侧联网搜索）")" />
                             @if (wsTavilyKeySet)
                             {
-                                <button class="btn btn-outline-secondary btn-sm" style="margin-top:1px" @onclick="ClearWsKey" disabled="@saving">清除</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" style="margin-top:1px" aria-label="清除 Tavily API Key" @onclick="ClearWsKey" disabled="@saving">清除</button>
                             }
                         </div>
                         <span class="eg-hint">

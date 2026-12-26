@@ -12,7 +12,7 @@
         <h1 class="eg-title">服务管理</h1>
         <p class="eg-sub">上游服务、权重与模型映射</p>
     </div>
-    <button class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" Size="14" /> 新建服务</button>
+    <button type="button" class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" Size="14" /> 新建服务</button>
 </div>
 
 @if (services is null)
@@ -28,7 +28,7 @@ else
     <div class="svc-toolbar">
         <span class="svc-search">
             <Icon Name="magnifying-glass" Size="14" />
-            <input placeholder="搜索名称 / 类型 / 地址…" @bind="search" @bind:event="oninput" />
+            <input aria-label="搜索服务" placeholder="搜索名称 / 类型 / 地址…" @bind="search" @bind:event="oninput" />
         </span>
         <span class="flex-fill"></span>
         <span class="svc-stats">@services.Count 个服务 · @services.Count(s => s.Enabled) 个启用 · @services.Sum(s => s.Models?.Count ?? 0) 个模型</span>
@@ -49,11 +49,11 @@ else
                 <span><span class="eg-pill eg-pill-outline">@s.ProviderType</span></span>
                 <span class="eg-mono-dim svc-url" title="@s.ServerUrl">@s.ServerUrl</span>
                 <span>
-                    <button type="button" class="eg-switch @(s.Enabled ? "on" : "")" title="@(s.Enabled ? "点击停用" : "点击启用")"
+                    <button type="button" class="eg-switch @(s.Enabled ? "on" : "")" title="@(s.Enabled ? "点击停用" : "点击启用")" aria-label="@(s.Enabled ? $"停用服务 {s.Name}" : $"启用服务 {s.Name}")" aria-pressed="@s.Enabled"
                             @onclick="() => ToggleService(s)"><span class="eg-switch-knob"></span></button>
                 </span>
                 <span class="text-end eg-num">@(s.Models?.Count ?? 0)</span>
-                <span class="svc-actions">
+                <span class="svc-actions" aria-label="@($"服务 {s.Name} 操作")">
                     <button class="btn btn-sm btn-outline-secondary" disabled="@IsBusy(s.Id, "test")" @onclick="() => TestService(s.Id)">
                         @if (IsBusy(s.Id, "test")) { <span class="spinner-border spinner-border-sm"></span> } else { <text>测试</text> }
                     </button>
@@ -74,21 +74,21 @@ else
 @if (showEditor)
 {
     <div class="eg-drawer-backdrop" @onclick="CloseEditor">
-        <div class="eg-drawer" @onclick:stopPropagation="true">
+        <div class="eg-drawer" role="dialog" aria-modal="true" aria-labelledby="service-editor-title" @onclick:stopPropagation="true">
             <div class="eg-drawer-head">
                 <div>
-                    <div class="eg-drawer-title">@(editing.Id == 0 ? "新建服务" : $"编辑服务 #{editing.Id}")</div>
+                    <div id="service-editor-title" class="eg-drawer-title">@(editing.Id == 0 ? "新建服务" : $"编辑服务 #{editing.Id}")</div>
                     @if (editing.Id != 0)
                     {
                         <div class="eg-drawer-sub">@editing.ProviderType · @editing.ServerUrl</div>
                     }
                 </div>
-                <button type="button" class="eg-btn-icon eg-drawer-close" @onclick="CloseEditor"><Icon Name="x" Size="13" /></button>
+                <button type="button" class="eg-btn-icon eg-drawer-close" aria-label="关闭服务编辑器" title="关闭" @onclick="CloseEditor"><Icon Name="x" Size="13" /></button>
             </div>
             <div class="eg-drawer-tabs">
                 @foreach (var tab in new[] { "基础", "限额 / 限流", "模型重定向", "模型映射", "联网搜索" })
                 {
-                    <button type="button" class="eg-tab @(editorTab == tab ? "on" : "")" @onclick="() => editorTab = tab">@tab</button>
+                    <button type="button" class="eg-tab @(editorTab == tab ? "on" : "")" role="tab" aria-selected="@(editorTab == tab)" @onclick="() => editorTab = tab">@tab</button>
                 }
             </div>
             <div class="eg-drawer-body">
@@ -260,9 +260,9 @@ else
 {
     <div class="modal d-block eg-modal-backdrop" tabindex="-1">
         <div class="modal-dialog modal-xl modal-dialog-scrollable">
-            <div class="modal-content">
+            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="models-dialog-title">
                 <div class="modal-header">
-                    <h5 class="modal-title">模型管理 — @modelsService?.Name <small class="text-muted fs-6">(@(models?.Count ?? 0) 个)</small></h5>
+                    <h5 id="models-dialog-title" class="modal-title">模型管理 — @modelsService?.Name <small class="text-muted fs-6">(@(models?.Count ?? 0) 个)</small></h5>
                     <span class="d-flex align-items-center gap-2">
                         @if (modelsService is not null)
                         {
@@ -271,7 +271,7 @@ else
                                 @if (IsBusy(modelsService.Id, "discover")) { <span class="spinner-border spinner-border-sm"></span> <text> 发现中…</text> } else { <text>发现模型</text> }
                             </button>
                         }
-                        <button type="button" class="btn-close" @onclick="CloseModels"></button>
+                        <button type="button" class="btn-close" aria-label="关闭模型管理" title="关闭" @onclick="CloseModels"></button>
                     </span>
                 </div>
                 <div class="modal-body">
@@ -306,7 +306,7 @@ else
                             </div>
                         </div>
                         <div class="col-md-1">
-                            <button class="btn btn-outline-primary w-100" @onclick="AddModel">+</button>
+                            <button type="button" class="btn btn-outline-primary w-100" @onclick="AddModel">添加模型</button>
                         </div>
                     </div>
                     <table class="table table-sm table-hover align-middle">

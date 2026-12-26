@@ -75,3 +75,21 @@
     color: var(--eg-text-3);
     line-height: 1.5;
 }
+
+/* Dense admin controls remain usable at narrow widths. */
+.svc-search input { min-height: 36px; }
+.svc-actions .btn, .key-actions .btn { min-height: 32px; }
+.eg-tab, .eg-settings-tab { min-height: 42px; }
+.eg-drawer-backdrop:focus-within { outline: none; }
+
+@media (max-width: 720px) {
+    .svc-toolbar { align-items: stretch; flex-direction: column; gap: 8px; }
+    .svc-search { flex-basis: auto; width: 100%; }
+    .svc-stats { white-space: normal; }
+    .eg-drawer { width: 100%; max-width: 100%; }
+    .eg-drawer-body { padding: 16px; }
+    .eg-drawer-head, .eg-drawer-foot { padding-left: 16px; padding-right: 16px; }
+    .eg-form-grid.cols-2, .eg-form-grid.cols-3 { grid-template-columns: 1fr; }
+    .eg-drawer-foot { align-items: stretch; flex-direction: column; }
+    .eg-drawer-foot-btns { justify-content: flex-end; }
+}
