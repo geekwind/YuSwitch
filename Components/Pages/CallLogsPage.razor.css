@@ -108,3 +108,9 @@
     font-size: 0.82rem;
     color: var(--eg-text-2);
 }
+
+
+.eg-table-wrap { overflow-x: auto; border-radius: var(--eg-radius-lg); }
+.eg-table-wrap:focus-visible { outline: 2px solid var(--eg-primary); outline-offset: 3px; }
+.eg-empty-panel { border: 1px dashed var(--eg-border-strong); border-radius: var(--eg-radius-lg); min-height: 150px; margin-bottom: 12px; }
+@media (max-width: 720px) { .dashboard-pagehead { flex-direction: column; align-items: stretch; } .eg-alert { align-items: flex-start !important; flex-direction: column; } }

@@ -1,0 +1,6 @@
+.dashboard-pagehead { align-items: flex-start; }
+.eg-card-meta { margin-left: 8px; color: var(--eg-text-3); font-size: .75rem; font-weight: 400; }
+.eg-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 108px; color: var(--eg-text-3); text-align: center; }
+.eg-empty strong { color: var(--eg-text-2); font-weight: 600; }
+.eg-empty span { font-size: .82rem; }
+@media (max-width: 720px) { .dashboard-pagehead { flex-direction: column; align-items: stretch; } }

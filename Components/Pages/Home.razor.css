@@ -1,0 +1,9 @@
+.dashboard-pagehead { align-items: flex-start; }
+.eg-chart { width: 100%; height: 280px; display: block; }
+.eg-empty, .eg-empty-panel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 108px; color: var(--eg-text-3); text-align: center; }
+.eg-empty strong, .eg-empty-panel strong { color: var(--eg-text-2); font-weight: 600; }
+.eg-empty span, .eg-empty-panel span { font-size: .82rem; }
+.eg-state { display: flex; align-items: center; gap: 9px; min-height: 44px; color: var(--eg-text-2); }
+.eg-alert { gap: 14px; }
+@media (max-width: 720px) { .dashboard-pagehead { flex-direction: column; align-items: stretch; } .eg-chart { height: 220px; } .eg-alert { align-items: flex-start !important; flex-direction: column; } }
+@media (prefers-reduced-motion: reduce) { .eg-chart * { transition: none !important; } }

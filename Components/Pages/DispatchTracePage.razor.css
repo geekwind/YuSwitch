@@ -30,3 +30,11 @@
     font-size: 11.5px;
     color: var(--eg-text-3);
 }
+
+
+.eg-table-wrap { overflow-x: auto; border-radius: var(--eg-radius-lg); }
+.eg-table-wrap:focus-visible { outline: 2px solid var(--eg-primary); outline-offset: 3px; }
+.eg-empty-panel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border: 1px dashed var(--eg-border-strong); border-radius: var(--eg-radius-lg); min-height: 150px; margin-bottom: 12px; color: var(--eg-text-3); text-align: center; }
+.eg-empty-panel strong { color: var(--eg-text-2); font-weight: 600; }
+.eg-empty-panel span { font-size: .82rem; }
+@media (max-width: 720px) { .dashboard-pagehead { flex-direction: column; align-items: stretch; } .eg-alert { align-items: flex-start !important; flex-direction: column; } .trace-toolbar { align-items: stretch; } .trace-model-select { width: 100%; } }
