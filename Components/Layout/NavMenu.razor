@@ -4,10 +4,10 @@
 @implements IDisposable
 
 <div class="brand-row">
-    <a class="navbar-brand" href="">
+    <a class="navbar-brand" href="" aria-label="返回仪表盘">
         @if (Settings.LogoType == "image" && !string.IsNullOrEmpty(Settings.LogoValue))
         {
-            <img class="brand-badge brand-logo-img" src="@Settings.LogoValue" alt="logo" />
+            <img class="brand-badge brand-logo-img" src="@Settings.LogoValue" alt="" />
         }
         else if (Settings.LogoType == "emoji" && !string.IsNullOrEmpty(Settings.LogoValue))
         {
@@ -24,10 +24,11 @@
     </a>
 </div>
 
-<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+<input id="nav-menu-toggle" type="checkbox" class="navbar-toggler" aria-label="打开导航菜单" />
+<label for="nav-menu-toggle" class="navbar-toggle-button"><span></span><span></span><span></span></label>
 
-<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
-    <nav class="flex-column">
+<div class="nav-scrollable" onclick="if (event.target.closest('a')) document.getElementById('nav-menu-toggle').checked = false">
+    <nav class="flex-column" aria-label="应用导航">
         <div class="nav-section">总览</div>
 
         <div class="nav-item">
@@ -94,7 +95,7 @@
 
 <div class="nav-footer">
     <span class="nav-version">v@(AppInfo.Version)</span>
-    <button type="button" class="rail-toggle" title="折叠导航" onclick="egToggleRail()">
+    <button type="button" class="rail-toggle" title="切换导航栏" aria-label="切换导航栏展开状态" onclick="egToggleRail()">
         <Icon Name="sidebar-simple" Size="13" />
     </button>
 </div>

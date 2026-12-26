@@ -3,17 +3,17 @@
 
 @if (items.Count > 0)
 {
-    <div class="eg-toast-wrap">
+    <div class="eg-toast-wrap" aria-label="通知" aria-live="polite">
         @foreach (var t in items)
         {
-            <div class="eg-toast @t.Kind" @onclick="() => Toasts.Dismiss(t.Id)">
+            <button type="button" class="eg-toast @t.Kind" aria-label="关闭通知：@t.Message" @onclick="() => Toasts.Dismiss(t.Id)">
                 <span class="eg-toast-icon">
                     @if (t.Kind == "ok") { <Icon Name="check-circle" /> }
                     else if (t.Kind == "err") { <Icon Name="x-circle" /> }
                     else { <Icon Name="info" /> }
                 </span>
                 <span>@t.Message</span>
-            </div>
+            </button>
         }
     </div>
 }

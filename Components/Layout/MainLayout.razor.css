@@ -120,3 +120,35 @@ main {
         z-index: 20;
     }
 }
+
+/* 壳层在窄屏下保持可用的内容宽度和清晰层级。 */
+.content {
+    min-width: 0;
+}
+
+.top-row .eg-theme-toggle:focus-visible,
+.rail-toggle:focus-visible,
+.navbar-brand:focus-visible {
+    outline: 2px solid var(--eg-primary);
+    outline-offset: 2px;
+}
+
+@media (max-width: 640.98px) {
+    .top-row .eg-crumb {
+        max-width: 42vw;
+    }
+
+    .top-row ::deep .eg-realtime-status {
+        max-width: 30vw;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .content {
+        overflow-x: clip;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .top-row .eg-theme-toggle { transition: none; }
+}
