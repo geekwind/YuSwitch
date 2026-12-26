@@ -142,13 +142,13 @@
 /* ---------- 基础 ---------- */
 
 html, body {
-    font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont,
+    font-family: 'Fira Sans', 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont,
         'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
     color: var(--eg-text);
     background: var(--eg-bg);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-    font-size: 14px;
+    font-size: 16px;
     line-height: 1.5;
 }
 
@@ -167,10 +167,21 @@ h1, .h1 {
 
 h1:focus { outline: none; }
 
+/* Keep headings visually strong without creating a focus trap. */
+:where(button, [role=button], input, select, textarea, a, summary):focus-visible {
+    outline: 3px solid var(--eg-primary);
+    outline-offset: 3px;
+    box-shadow: var(--eg-ring);
+}
+
+:where(button, [role=button], input, select, textarea, a, summary):focus:not(:focus-visible) {
+    outline: none;
+}
+
 h5, .h5 { font-weight: 600; color: var(--eg-text); }
 
 code, .font-monospace, pre {
-    font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
+    font-family: 'Fira Code', 'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
     font-size: 0.86em;
     font-variant-numeric: tabular-nums;
 }
@@ -695,7 +706,7 @@ a, .btn-link {
     white-space: nowrap;
 }
 
-.btn-sm { padding: 0 9px; height: 27px; font-size: 12px; border-radius: 6px; }
+.btn-sm { padding: 0 10px; min-height: 36px; font-size: 12px; border-radius: 6px; }
 
 .btn-primary {
     color: var(--eg-primary);
@@ -764,8 +775,8 @@ a, .btn-link {
 
 /* 27px 方形图标按钮（复制 / 删除 / 更多等） */
 .eg-btn-icon {
-    width: 27px;
-    height: 27px;
+    width: 40px;
+    height: 40px;
     padding: 0;
     display: inline-flex;
     align-items: center;
@@ -786,8 +797,8 @@ a, .btn-link {
 /* ---------- 开关（32×18 药丸） ---------- */
 
 .eg-switch {
-    width: 32px;
-    height: 18px;
+    width: 44px;
+    height: 24px;
     flex: none;
     border-radius: 99px;
     position: relative;
@@ -802,10 +813,10 @@ a, .btn-link {
 
     .eg-switch .eg-switch-knob {
         position: absolute;
-        top: 2px;
-        left: 2px;
-        width: 13px;
-        height: 13px;
+        top: 3px;
+        left: 3px;
+        width: 16px;
+        height: 16px;
         border-radius: 50%;
         background: var(--eg-text-3);
         transition: left 0.15s ease, background 0.15s ease;
@@ -816,7 +827,7 @@ a, .btn-link {
         border-color: var(--eg-primary);
     }
 
-        .eg-switch.on .eg-switch-knob { left: 15px; background: #f3f5fe; }
+        .eg-switch.on .eg-switch-knob { left: 23px; background: #f3f5fe; }
 
 /* ---------- 药丸 / 徽章 ---------- */
 
@@ -1118,7 +1129,8 @@ pre.bg-light { background: var(--eg-code) !important; color: var(--eg-text-2); }
     color: var(--eg-text-3);
     font-size: 12.5px;
     font-weight: 500;
-    padding: 10px 12px;
+    padding: 10px 14px;
+    min-height: 44px;
     cursor: pointer;
     white-space: nowrap;
     transition: color 0.14s ease, border-color 0.14s ease;
@@ -1266,4 +1278,60 @@ pre.bg-light { background: var(--eg-code) !important; color: var(--eg-text-2); }
         html[data-rail="collapsed"] .page .sidebar .nav-link.active::after { content: none; }
 
     html[data-rail="collapsed"] .page .sidebar .nav-footer { justify-content: center; padding: 10px 8px; }
+}
+
+
+/* ---------- 全局可访问性与小屏基线 ---------- */
+
+:root {
+    color-scheme: dark;
+    --eg-focus: #b7adff;
+    --eg-touch-target: 44px;
+}
+
+[data-theme="light"] { color-scheme: light; --eg-focus: #4a4182; }
+
+body { min-width: 320px; overflow-x: hidden; }
+
+button, [role="button"], .nav-link, .form-check-input, .eg-logo-opt { min-height: var(--eg-touch-target); }
+
+button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; opacity: .62; }
+
+:where(.btn, .eg-btn-icon, .eg-switch, .eg-theme-toggle, .rail-toggle):focus-visible {
+    outline-color: var(--eg-focus);
+}
+
+/* Do not rely on color alone for keyboard users navigating compact controls. */
+.nav-link.active, .eg-tab.on { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+@media (max-width: 640.98px) {
+    .content { padding: 20px 16px 40px; }
+    .eg-pagehead { align-items: flex-start; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+    h1, .h1 { font-size: 22px; }
+    .card-body { padding: 14px; }
+    .eg-form-grid.cols-2, .eg-form-grid.cols-3 { grid-template-columns: 1fr; }
+    .eg-maprow { grid-template-columns: 1fr auto; }
+    .eg-maprow > :nth-child(3) { grid-column: 1; }
+    .eg-maprow > :last-child { grid-column: 2; grid-row: 1 / span 2; }
+    .eg-drawer { width: 100%; max-width: 100%; }
+    .eg-drawer-head, .eg-drawer-body, .eg-drawer-foot { padding-left: 16px; padding-right: 16px; }
+    .eg-toast-wrap { top: .75rem; left: 16px; right: 16px; max-width: none; }
+    .eg-toast { min-height: 44px; }
+    .table { font-size: 13px; }
+}
+
+@media (max-width: 380px) {
+    .content { padding-left: 12px; padding-right: 12px; }
+    .top-row { padding-left: 12px; padding-right: 12px; }
+    .btn { padding-left: 11px; padding-right: 11px; }
+    .eg-drawer-head, .eg-drawer-body, .eg-drawer-foot { padding-left: 12px; padding-right: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+    }
 }
