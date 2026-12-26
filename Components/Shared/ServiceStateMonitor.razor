@@ -5,15 +5,15 @@
 
 @if (loading)
 {
-    <div class="text-muted small">加载服务状态中...</div>
+    <div class="eg-state-feedback text-muted small" role="status" aria-live="polite"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span>加载服务状态中...</div>
 }
 else if (serviceStates is null || serviceStates.Count == 0)
 {
-    <div class="text-muted small">暂无服务</div>
+    <div class="eg-state-feedback text-muted small" role="status">暂无服务</div>
 }
 else
 {
-    <div class="eg-service-states">
+    <div class="eg-service-states" aria-label="服务运行状态">
         @foreach (var svc in serviceStates.OrderByDescending(s => s.inFlight))
         {
             var statusClass = svc.breakerOpen ? "text-danger" : (svc.ewmaMs < 200 ? "text-success" : "text-warning");
@@ -25,7 +25,7 @@ else
                         { <span class="text-danger me-2" title="@svc.probeError">探测失败</span> }
                         else if (svc.probeOk == true)
                         { <span class="text-success me-2" title="主动探测通过 (@svc.probeLatencyMs ms)">探测正常</span> }
-                        <span class="@statusClass">@(svc.breakerOpen ? "熔断" : "正常")</span>
+                        <span class="@statusClass" role="status">@(svc.breakerOpen ? "熔断" : "正常")</span>
                     </span>
                 </div>
                 <div class="d-flex gap-3 text-muted mt-1" style="font-size:11px;">

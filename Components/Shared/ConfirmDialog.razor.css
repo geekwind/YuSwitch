@@ -1,0 +1,30 @@
+.modal.eg-modal-backdrop {
+    padding: 16px;
+}
+
+.modal.eg-modal-backdrop .modal-dialog {
+    width: min(100%, 480px);
+    margin: auto;
+}
+
+.modal.eg-modal-backdrop .modal-content {
+    border: 1px solid var(--eg-border);
+    box-shadow: 0 18px 50px rgb(0 0 0 / 28%);
+}
+
+.modal.eg-modal-backdrop .btn-close,
+.modal.eg-modal-backdrop .modal-footer .btn {
+    min-width: 44px;
+    min-height: 44px;
+}
+
+.modal.eg-modal-backdrop :is(button, a):focus-visible {
+    outline: 2px solid var(--eg-primary);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .modal.eg-modal-backdrop *,
+    .modal.eg-modal-backdrop *::before,
+    .modal.eg-modal-backdrop *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

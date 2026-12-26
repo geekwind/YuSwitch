@@ -38,3 +38,29 @@
 }
 
     .eg-filter-actions .btn { height: 30px; }
+
+.eg-filterbar .btn {
+    min-height: 40px;
+    white-space: nowrap;
+}
+
+.eg-filterbar .form-select,
+.eg-filterbar .form-control {
+    min-height: 40px;
+}
+
+.eg-filterbar :is(.form-select, .form-control, .btn):focus-visible {
+    outline: 2px solid var(--eg-primary);
+    outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+    .eg-filterbar { align-items: stretch; padding: 12px; }
+    .eg-filter, .eg-filter-grow { min-width: 100%; }
+    .eg-filter-actions { margin-left: 0; }
+    .eg-filter-actions .btn { flex: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .eg-filterbar * { transition-duration: 0.01ms !important; }
+}

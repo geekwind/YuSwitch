@@ -1,28 +1,27 @@
-﻿@page "/Error"
+@page "/Error"
 @using System.Diagnostics
 
-<PageTitle>Error</PageTitle>
+<PageTitle>发生错误</PageTitle>
 
-<h1 class="text-danger">Error.</h1>
-<h2 class="text-danger">An error occurred while processing your request.</h2>
-
-@if (ShowRequestId)
-{
-    <p>
-        <strong>Request ID:</strong> <code>@RequestId</code>
-    </p>
-}
-
-<h3>Development Mode</h3>
-<p>
-    Swapping to <strong>Development</strong> environment will display more detailed information about the error that occurred.
-</p>
-<p>
-    <strong>The Development environment shouldn't be enabled for deployed applications.</strong>
-    It can result in displaying sensitive information from exceptions to end users.
-    For local debugging, enable the <strong>Development</strong> environment by setting the <strong>ASPNETCORE_ENVIRONMENT</strong> environment variable to <strong>Development</strong>
-    and restarting the app.
-</p>
+<div class="eg-error" role="alert">
+    <div class="eg-error-mark" aria-hidden="true">!</div>
+    <div>
+        <p class="eg-kicker">请求未完成</p>
+        <h1 class="eg-title">发生了点问题</h1>
+        <p class="eg-sub">页面处理请求时遇到异常，请稍后重试。如果问题持续存在，请提供请求 ID 以便排查。</p>
+    </div>
+    @if (ShowRequestId)
+    {
+        <div class="eg-error-request">
+            <span>请求 ID</span>
+            <code>@RequestId</code>
+        </div>
+    }
+    <div class="eg-error-note">
+        <strong>开发提示</strong>
+        <span>仅在本地调试时启用 Development 环境。生产环境不应公开详细异常信息，以免泄露敏感数据。</span>
+    </div>
+</div>
 
 @code{
     [CascadingParameter]

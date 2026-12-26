@@ -40,6 +40,7 @@
 }
 
 .pg-seg {
+    min-height: 44px;
     appearance: none;
     border: none;
     background: transparent;
@@ -53,6 +54,12 @@
 }
 
 .pg-seg:hover { color: var(--eg-text); }
+
+.pg-seg:focus-visible,
+.pg-switch-row .eg-switch:focus-visible {
+    outline: 2px solid var(--eg-primary);
+    outline-offset: 2px;
+}
 
 .pg-seg.on {
     background: color-mix(in srgb, var(--eg-primary) 18%, transparent);
@@ -101,6 +108,7 @@
 
 /* 底部操作 */
 .pg-config-actions {
+    flex-wrap: wrap;
     display: flex;
     gap: 8px;
     margin-top: 4px;
@@ -192,4 +200,28 @@
     word-break: break-word;
     min-height: 120px;
     margin: 0;
+}
+
+
+.pg-config :is(.form-control, .form-select, .btn, input[type="file"]):focus-visible,
+.pg-result :is(.form-control, .form-select, .btn):focus-visible {
+    outline: 2px solid var(--eg-primary);
+    outline-offset: 2px;
+}
+
+.pg-config-actions .btn { min-height: 44px; }
+.pg-response-card { min-width: 0; }
+.pg-response { overflow-x: auto; }
+
+@media (max-width: 640px) {
+    .pg-config { padding: 12px; }
+    .pg-config-actions .btn { flex: 1 1 140px; }
+    .pg-response { min-height: 96px; padding: 0.75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pg-layout *, .pg-layout *::before, .pg-layout *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+    }
 }
