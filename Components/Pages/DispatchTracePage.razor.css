@@ -1,12 +1,3 @@
-/* 路由追踪：CSS Grid 表格列模板 + 过滤工具条 */
-
-.trace-table {
-    --eg-gt-cols: 88px minmax(110px, 0.8fr) minmax(180px, 1.4fr) 110px 116px 92px 84px 60px;
-    --eg-gt-min: 900px;
-}
-
-.trace-table .eg-grow > span { min-width: 0; }
-
 /* 过滤工具条 */
 .trace-toolbar {
     display: flex;
@@ -24,7 +15,11 @@
     margin: 0;
 }
 
-.trace-model-select { width: 240px; }
+.trace-toolbar ::deep .trace-model-select {
+    flex: 0 1 320px;
+    min-width: 0;
+    max-width: 100%;
+}
 
 .trace-note {
     font-size: 11.5px;
@@ -37,4 +32,9 @@
 .eg-empty-panel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; border: 1px dashed var(--eg-border-strong); border-radius: var(--eg-radius-lg); min-height: 150px; margin-bottom: 12px; color: var(--eg-text-3); text-align: center; }
 .eg-empty-panel strong { color: var(--eg-text-2); font-weight: 600; }
 .eg-empty-panel span { font-size: .82rem; }
-@media (max-width: 720px) { .dashboard-pagehead { flex-direction: column; align-items: stretch; } .eg-alert { align-items: flex-start !important; flex-direction: column; } .trace-toolbar { align-items: stretch; } .trace-model-select { width: 100%; } }
+@media (max-width: 720px) {
+    .dashboard-pagehead { flex-direction: column; align-items: stretch; }
+    .eg-alert { align-items: flex-start !important; flex-direction: column; }
+    .trace-toolbar { align-items: stretch; }
+    .trace-toolbar ::deep .trace-model-select { flex-basis: 100%; }
+}

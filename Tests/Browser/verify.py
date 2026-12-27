@@ -189,6 +189,13 @@ def check_navigation(browser, root):
             page.goto(base + "/")
             page.wait_for_timeout(900)
             if not mobile:
+                page.set_viewport_size(dict(width=2560, height=1080))
+                expect(page.locator("article.content")).to_be_visible()
+                assert page.evaluate(
+                    """() => document.querySelector('article.content').offsetWidth
+                        === document.querySelector('main').clientWidth"""
+                )
+                page.set_viewport_size(dict(width=1366, height=800))
                 for asset in [
                     "_content/AntDesign/css/ant-design-blazor.css",
                     "_content/AntDesign/js/ant-design-blazor.js",
