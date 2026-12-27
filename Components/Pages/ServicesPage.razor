@@ -12,7 +12,7 @@
         <h1 class="eg-title">服务管理</h1>
         <p class="eg-sub">上游服务、权重与模型映射</p>
     </div>
-    <button type="button" class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" Size="14" /> 新建服务</button>
+    <AntDesign.Button Type="AntDesign.ButtonType.Primary" Icon="plus" OnClick="OpenCreate">新建服务</AntDesign.Button>
 </div>
 
 @if (services is null)
@@ -111,13 +111,13 @@ else
                     </div>
                     <label class="eg-field">
                         <span class="eg-label">上游地址（ServerUrl）</span>
-                        <input class="form-control font-monospace @(fieldErrors.ContainsKey("serverUrl") ? "is-invalid" : "")" placeholder="https://api.example.com/v1" @bind="editing.ServerUrl" />
+                        <AntDesign.Input Class="@(fieldErrors.ContainsKey("serverUrl") ? "font-monospace is-invalid" : "font-monospace")" Placeholder="https://api.example.com/v1" @bind-Value="editing.ServerUrl" />
                         @if (fieldErrors.TryGetValue("serverUrl", out var urlErr))
                         { <div class="invalid-feedback d-block">@urlErr</div> }
                     </label>
                     <label class="eg-field">
                         <span class="eg-label">API Key</span>
-                        <input class="form-control font-monospace" type="password" placeholder="sk-..." @bind="editingApiKey" />
+                        <AntDesign.InputPassword Class="font-monospace" Placeholder="sk-..." @bind-Value="editingApiKey" />
                         <span class="eg-hint">保持不动即不修改；输入新值则覆盖。</span>
                     </label>
                     <div class="eg-form-grid cols-3">

@@ -36,7 +36,7 @@
                     <div class="eg-form-grid cols-2">
                         <label class="eg-field">
                             <span class="eg-label">软件名称</span>
-                            <input class="form-control" @bind="appName" placeholder="@AppSettingsService.DefaultAppName" />
+                            <AntDesign.Input Placeholder="@AppSettingsService.DefaultAppName" @bind-Value="appName" />
                             <span class="eg-hint">显示在侧栏、浏览器标题与桌面窗口标题上</span>
                         </label>
                         <label class="eg-field">
@@ -139,6 +139,11 @@
                             <code>?admin_token=令牌</code> 或 <code>X-Admin-Token</code> 请求头。未设置时，远程访问一律拒绝。
                         </span>
                     </label>
+                    <div class="eg-field-switch" style="margin:14px 0">
+                        <input class="form-check-input" type="checkbox" role="switch" id="allowOpenGateway" @bind="allowOpenGateway" />
+                        <label class="form-check-label" for="allowOpenGateway" style="margin:0">允许无 API Key 匿名调用网关</label>
+                        <HelpIcon Text="仅建议本机或受保护网络使用。关闭时未配置任何 API Key 也会拒绝 /v1 请求。" />
+                    </div>
                     <div class="alert alert-info py-2 small">
                         监听地址与端口仅在启动时读取，<b>保存后需重启服务才能生效</b>。管理令牌保存后立即生效。
                     </div>
@@ -392,6 +397,7 @@
     private string requestTimeoutDefaultS = "";
     private string usageLogRetentionDays = "";
     private bool rateLimitEnabled = true;
+    private bool allowOpenGateway;
 
     protected override void OnInitialized()
     {
@@ -417,6 +423,7 @@
         requestTimeoutDefaultS = Settings.RequestTimeoutDefaultS.ToString();
         usageLogRetentionDays = Settings.UsageLogRetentionDays.ToString();
         rateLimitEnabled = Settings.RateLimitEnabled;
+        allowOpenGateway = Settings.AllowOpenGateway;
     }
 
     // Mirrors Program.IsLoopbackHost so the warning shows for 0.0.0.0 / + / IP.
@@ -480,6 +487,7 @@
                 [AppSettingsService.KeyLogoValue] = logoValue,
                 [AppSettingsService.KeyListenHost] = string.IsNullOrWhiteSpace(listenHost) ? AppSettingsService.DefaultListenHost : listenHost.Trim(),
                 [AppSettingsService.KeyListenPort] = ValidatePort(listenPort),
+                [AppSettingsService.KeyAllowOpenGateway] = allowOpenGateway ? "true" : "false",
             };
             // Blank token input = keep unchanged (use 清除令牌 to actually clear).
             if (!string.IsNullOrWhiteSpace(adminToken))
