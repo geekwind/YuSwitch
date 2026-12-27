@@ -16,9 +16,9 @@
     <div class="d-flex gap-3 align-items-center">
         <RealtimeStatus />
         <div class="d-flex gap-2 align-items-center">
-            <div class="form-check form-switch mb-0">
-                <input class="form-check-input" type="checkbox" checked="@autoRefresh" @onchange="e => OnAutoRefreshChanged((bool)e.Value!)" id="autoRefreshSwitch">
-                <label class="form-check-label" for="autoRefreshSwitch">自动刷新</label>
+            <div class="eg-auto-refresh form-check form-switch mb-0">
+                <input class="eg-auto-refresh-input form-check-input" type="checkbox" checked="@autoRefresh" @onchange="e => OnAutoRefreshChanged((bool)e.Value!)" id="autoRefreshSwitch">
+                <label class="eg-auto-refresh-label form-check-label" for="autoRefreshSwitch">自动刷新</label>
             </div>
             <button class="btn btn-outline-primary btn-sm" @onclick="LoadAsync" disabled="@refreshing">
                 @if (refreshing) { <span class="spinner-border spinner-border-sm"></span> } else { <text>刷新</text> }
