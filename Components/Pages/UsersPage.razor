@@ -6,9 +6,6 @@
 @inject IJSRuntime JS
 @using YuSwitch.Services
 
-<Modal Visible="false" />
-<Drawer Visible="false" />
-
 <PageTitle>用户与计费</PageTitle>
 
 <div class="eg-pagehead">
@@ -23,30 +20,21 @@
 {
     var totalBal = users.Sum(u => u.Balance);
     var totalSpent = users.Sum(u => u.TotalSpent);
-    <div class="billing-ant-statistics mb-4">
-        <Statistic Title="用户总数" Value="@users.Count" />
-        <Statistic Title="账户总余额" Value="@UiFormat.Yuan(totalBal)" />
-        <Statistic Title="累计消费" Value="@UiFormat.Yuan(totalSpent)" />
-    </div>
     <div class="eg-statbar mb-4">
         <div class="eg-statcell">
-            <div class="eg-statcell-label">用户总数</div>
-            <div class="eg-statcell-value">@UiFormat.N(users.Count)</div>
+            <Statistic Title="用户总数" Value="@users.Count" />
             <div class="eg-statcell-sub">活跃 @UiFormat.N(users.Count(u => u.Enabled && u.Status == "active"))</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">账户总余额</div>
-            <div class="eg-statcell-value">@UiFormat.Yuan(totalBal)</div>
+            <Statistic Title="账户总余额" Value="@UiFormat.Yuan(totalBal)" />
             <div class="eg-statcell-sub">约 @UiFormat.Usd(totalBal, Settings.UsdToCnyRate) USD</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">累计消费</div>
-            <div class="eg-statcell-value">@UiFormat.Yuan(totalSpent)</div>
+            <Statistic Title="累计消费" Value="@UiFormat.Yuan(totalSpent)" />
             <div class="eg-statcell-sub">约 @UiFormat.Usd(totalSpent, Settings.UsdToCnyRate) USD</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">已绑定 Key / 订阅</div>
-            <div class="eg-statcell-value">@UiFormat.N(users.Sum(u => u.ApiKeyCount)) / @UiFormat.N(users.Sum(u => u.ActiveSubCount))</div>
+            <Statistic Title="已绑定 Key / 订阅" Value="@($"{UiFormat.N(users.Sum(u => u.ApiKeyCount))} / {UiFormat.N(users.Sum(u => u.ActiveSubCount))}")" />
         </div>
     </div>
 }
