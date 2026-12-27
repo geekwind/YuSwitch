@@ -1,6 +1,7 @@
 @page "/playground"
 @inject HttpClient Http
 @inject IJSRuntime JS
+@using AntDesign
 @using Microsoft.AspNetCore.Components.Forms
 
 <PageTitle>接口测试</PageTitle>
@@ -17,24 +18,7 @@
     <div class="pg-config">
         <label class="eg-field">
             <span class="eg-label" id="playground-api-key-label">API Key</span>
-            <select id="playground-api-key" class="form-select font-monospace" aria-describedby="playground-key-hint" value="@selectedKeyId" @onchange="OnKeyChanged" disabled="@(keys.Count == 0)">
-                @if (keys.Count == 0)
-                {
-                    <option value="0">（无可用 Key）</option>
-                }
-                @foreach (var k in keys)
-                {
-                    <option value="@k.Id">@KeyLabel(k)</option>
-                }
-            </select>
-            @if (keys.Count == 0)
-            {
-                <span id="playground-key-hint" class="eg-hint">还没有启用的 API Key——先到 <a href="apikeys">API Key 页</a> 创建。</span>
-            }
-        </label>
-        <label class="eg-field">
-            <span class="eg-label">模型</span>
-            <select id="playground-model" class="form-select" aria-describedby="playground-model-hint" value="@model" @onchange="OnModelChanged" disabled="@(allowedModels.Count == 0)">
+            <Select TItemValue="int" TItem="ApiKeyDto" DataSource="@keys" ItemValue="k => k.Id" ItemLabel="k => KeyLabel(k)" @bind-Value="selectedKeyId" OnSelectedItemChanged="OnKeySelected" Disabled="@(keys.Count == 0)" />
                 @if (allowedModels.Count == 0)
                 {
                     <option value="">（无可用模型）</option>
@@ -43,7 +27,6 @@
                 {
                     <option value="@m.Name">@m.Name</option>
                 }
-            </select>
             @if (keys.Count > 0 && allowedModels.Count == 0)
             {
                 <span id="playground-model-hint" class="eg-hint">该 Key 的允许模型与当前服务配置没有交集——检查 Key 的模型白名单或服务的模型配置。</span>
@@ -52,32 +35,32 @@
         <div class="eg-field">
             <span class="eg-label">协议</span>
             <div class="pg-segmented">
-                <button type="button" class="pg-seg @(protocol == "openai" ? "on" : "")" aria-pressed="@(protocol == "openai")" @onclick='() => protocol = "openai"'>OpenAI</button>
-                <button type="button" class="pg-seg @(protocol == "anthropic" ? "on" : "")" aria-pressed="@(protocol == "anthropic")" @onclick='() => protocol = "anthropic"'>Anthropic</button>
+                <Button Type="@(protocol == "openai" ? ButtonType.Primary : ButtonType.Default)" OnClick='() => protocol = "openai"'>OpenAI</Button>
+                <Button Type="@(protocol == "anthropic" ? ButtonType.Primary : ButtonType.Default)" OnClick='() => protocol = "anthropic"'>Anthropic</Button>
             </div>
         </div>
         <div class="eg-form-grid cols-2">
             <label class="eg-field">
                 <span class="eg-label">Max Tokens</span>
-                <input type="number" class="form-control" @bind="maxTokens" min="1" />
+                <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="maxTokens" Min="1" />
             </label>
             <label class="eg-field">
                 <span class="eg-label">温度</span>
-                <input type="number" class="form-control" @bind="temperature" min="0" max="2" step="0.1" />
+                <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="temperature" Min="0" Max="2" Step="0.1" />
             </label>
         </div>
         <label class="eg-field">
             <span class="eg-label">系统提示（System Prompt，可选）</span>
-            <textarea class="form-control" rows="3" value="@systemPrompt" @oninput="e => systemPrompt = e.Value!.ToString()!" placeholder="设置模型角色/系统指令，留空则忽略"></textarea>
+            <TextArea Rows="3" @bind-Value="systemPrompt" Placeholder="设置模型角色/系统指令，留空则忽略" />
         </label>
 
         <div class="pg-switches">
             <div class="pg-switch-row">
-                <button type="button" class="eg-switch @(stream ? "on" : "")" aria-pressed="@stream" aria-label="切换流式输出" @onclick='() => stream = !stream'><span class="eg-switch-knob"></span></button>
+                <Switch @bind-Checked="stream" />
                 <span id="playground-stream-label">流式输出</span>
             </div>
             <div class="pg-switch-row">
-                <button type="button" class="eg-switch @(enableTools ? "on" : "")" aria-pressed="@enableTools" aria-label="切换函数调用" @onclick='() => enableTools = !enableTools'><span class="eg-switch-knob"></span></button>
+                <Switch @bind-Checked="enableTools" />
                 <span id="playground-tools-label">函数调用（get_weather）</span>
             </div>
         </div>
@@ -90,18 +73,17 @@
                 <div class="pg-img-preview">
                     <img src="@imageDataUrl" alt="预览" />
                     <span class="eg-mono-dim">@imageName</span>
-                    <button type="button" class="eg-btn-icon eg-btn-danger" title="移除图片" aria-label="移除图片" @onclick="ClearImage"><Icon Name="x" Size="12" /></button>
+                    <Button Danger="true" Type="ButtonType.Text" Icon="close" OnClick="ClearImage" />
                 </div>
             }
             <span class="eg-hint">@(CurrentModelSupportsVision ? "支持视觉输入的模型方可识别图片。" : "当前模型未标记视觉能力，图片上传已禁用。")</span>
         </div>
 
         <div class="pg-config-actions">
-            <button type="button" class="btn btn-primary pg-send" @onclick="Send" disabled="@(busy || string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(model))">
-                @if (busy) { <span class="spinner-border spinner-border-sm"></span> } else { <Icon Name="paper-plane-right" Size="14" /> }
-                <span>发送</span>
-            </button>
-            <button type="button" class="btn btn-outline-secondary" @onclick="ClearConversation" disabled="@busy">清空</button>
+            <Button Type="ButtonType.Primary" Class="pg-send" OnClick="Send" Loading="@busy" Disabled="@(busy || string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(model))">
+                发送
+            </Button>
+            <Button Disabled="@busy" OnClick="ClearConversation">清空</Button>
         </div>
     </div>
 
@@ -110,7 +92,7 @@
         <div class="pg-input-row">
             <label class="eg-field" style="flex:1">
                 <span class="eg-label" id="playground-input-label">输入</span>
-                <textarea id="playground-input" aria-label="测试输入" class="form-control" rows="3" value="@input" @oninput="e => input = e.Value!.ToString()!" placeholder="说点什么..."></textarea>
+                <TextArea id="playground-input" aria-label="测试输入" Rows="3" @bind-Value="input" Placeholder="说点什么..." />
             </label>
         </div>
 
@@ -154,7 +136,8 @@
 
                 @if (done && string.IsNullOrEmpty(response) && toolCalls.Count == 0)
                 {
-                    <div class="alert alert-warning py-2 small" role="alert">
+                    <Alert Type="AlertType.Warning" ShowIcon="true" Message="请求成功但没有正文输出。" />
+                    <div class="small">
                         请求成功但没有正文输出。
                         @if (finishReason == "length" || !string.IsNullOrEmpty(reasoning))
                         {
@@ -268,6 +251,8 @@
         if (!allowedModels.Any(m => m.Name == model))
             model = allowedModels.FirstOrDefault()?.Name ?? "";
     }
+
+    private void OnKeySelected(ApiKeyDto k) => ApplyKey(k);
 
     private void OnKeyChanged(ChangeEventArgs e)
     {

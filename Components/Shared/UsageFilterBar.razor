@@ -1,101 +1,30 @@
-@* Shared usage/log filter bar. Emits a query-string fragment the parent page
-   appends to its admin endpoints. *@
+@using AntDesign
 @inject HttpClient Http
 
 <div class="eg-filterbar">
-    <div class="eg-filter">
-        <label for="usage-hours">时间范围</label>
-        <select id="usage-hours" class="form-select form-select-sm" value="@Hours" @onchange="OnHours">
-            <option value="1">最近 1 小时</option>
-            <option value="6">最近 6 小时</option>
-            <option value="24">最近 24 小时</option>
-            <option value="72">最近 3 天</option>
-            <option value="168">最近 7 天</option>
-        </select>
-    </div>
-    <div class="eg-filter">
-        <label for="usage-model">模型</label>
-        <select id="usage-model" class="form-select form-select-sm" value="@Model" @onchange="e => Set(ref model, e)">
-            <option value="">全部模型</option>
-            @foreach (var m in opts?.Models ?? new()) { <option value="@m">@m</option> }
-        </select>
-    </div>
-    <div class="eg-filter">
-        <label for="usage-service">服务</label>
-        <select id="usage-service" class="form-select form-select-sm" value="@Service" @onchange="e => Set(ref service, e)">
-            <option value="">全部服务</option>
-            @foreach (var s in opts?.Services ?? new()) { <option value="@s">@s</option> }
-        </select>
-    </div>
-    <div class="eg-filter">
-        <label for="usage-provider">Provider</label>
-        <select id="usage-provider" class="form-select form-select-sm" value="@Provider" @onchange="e => Set(ref provider, e)">
-            <option value="">全部 Provider</option>
-            @foreach (var p in opts?.Providers ?? new()) { <option value="@p">@p</option> }
-        </select>
-    </div>
+    <div class="eg-filter"><label>时间范围</label><Select DataSource="hoursOptions" @bind-Value="hours" /></div>
+    <div class="eg-filter"><label>模型</label><Select DataSource="@(opts?.Models ?? new())" @bind-Value="model" AllowClear /></div>
+    <div class="eg-filter"><label>服务</label><Select DataSource="@(opts?.Services ?? new())" @bind-Value="service" AllowClear /></div>
+    <div class="eg-filter"><label>Provider</label><Select DataSource="@(opts?.Providers ?? new())" @bind-Value="provider" AllowClear /></div>
     @if (ShowKeyword)
-    {
-        <div class="eg-filter eg-filter-grow">
-            <label for="usage-keyword">关键字</label>
-            <input id="usage-keyword" class="form-control form-control-sm" placeholder="搜索模型 / 内容…"
-                   value="@Keyword" @oninput="e => Set(ref keyword, e)" />
-        </div>
-    }
+    { <div class="eg-filter eg-filter-grow"><label>关键字</label><Input Placeholder="搜索模型 / 内容…" @bind-Value="keyword" /></div> }
     @if (ShowStatus)
-    {
-        <div class="eg-filter">
-            <label for="usage-status">状态</label>
-            <select id="usage-status" class="form-select form-select-sm" value="@Status" @onchange="e => Set(ref status, e)">
-                <option value="">全部</option>
-                <option value="success">成功</option>
-                <option value="failed">失败</option>
-            </select>
-        </div>
-    }
-    <div class="eg-filter eg-filter-actions">
-        <button type="button" class="btn btn-sm btn-primary" @onclick="Apply">查询</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Reset">重置</button>
-    </div>
+    { <div class="eg-filter"><label>状态</label><Select DataSource="statusOptions" @bind-Value="status" AllowClear /></div> }
+    <div class="eg-filter eg-filter-actions"><Button Type="ButtonType.Primary" OnClick="Apply">查询</Button><Button OnClick="Reset">重置</Button></div>
 </div>
 
 @code {
     [Parameter] public bool ShowKeyword { get; set; }
     [Parameter] public bool ShowStatus { get; set; }
     [Parameter] public EventCallback<FilterValues> OnApply { get; set; }
-
     public record FilterValues(int Hours, string Model, string Service, string Provider, string Status, string Keyword);
-
     private FilterOptions? opts;
     private int hours = 24;
     private string model = "", service = "", provider = "", status = "", keyword = "";
-
-    public int Hours => hours;
-    public string Model => model;
-    public string Service => service;
-    public string Provider => provider;
-    public string Status => status;
-    public string Keyword => keyword;
-
-    protected override async Task OnInitializedAsync()
-    {
-        try { opts = await Http.GetFromJsonAsync<FilterOptions>("/admin/usage/filters"); }
-        catch { opts = new(new(), new(), new()); }
-    }
-
-    private void Set(ref string field, ChangeEventArgs e) => field = e.Value?.ToString() ?? "";
-
-    private Task OnHours(ChangeEventArgs e)
-    {
-        if (int.TryParse(e.Value?.ToString(), out var h)) hours = h;
-        return Task.CompletedTask;
-    }
-
+    private readonly List<int> hoursOptions = new() { 1, 6, 24, 72, 168 };
+    private readonly List<string> statusOptions = new() { "success", "failed" };
+    public int Hours => hours; public string Model => model; public string Service => service; public string Provider => provider; public string Status => status; public string Keyword => keyword;
+    protected override async Task OnInitializedAsync() { try { opts = await Http.GetFromJsonAsync<FilterOptions>("/admin/usage/filters"); } catch { opts = new(new(), new(), new()); } }
     private Task Apply() => OnApply.InvokeAsync(new FilterValues(hours, model, service, provider, status, keyword));
-
-    private async Task Reset()
-    {
-        hours = 24; model = service = provider = status = keyword = "";
-        await Apply();
-    }
+    private async Task Reset() { hours = 24; model = service = provider = status = keyword = ""; await Apply(); }
 }
