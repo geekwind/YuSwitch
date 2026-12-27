@@ -37,6 +37,7 @@
          WebKitGTK). Included for both TFMs so Gui.PhotinoShell compiles
          everywhere; Windows still runs the WinForms shell for now. -->
     <PackageReference Include="Photino.NET" Version="4.0.16" />
+    <PackageReference Include="AntDesign" Version="1.6.2" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">

@@ -97,11 +97,8 @@
         </div>
 
         <div class="pg-config-actions">
-            <button class="btn btn-primary pg-send" @onclick="Send" disabled="@(busy || string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(model))">
-                @if (busy) { <span class="spinner-border spinner-border-sm"></span> } else { <Icon Name="paper-plane-right" Size="14" /> }
-                <span>发送</span>
-            </button>
-            <button class="btn btn-outline-secondary" @onclick="ClearConversation" disabled="@busy">清空</button>
+            <AntDesign.Button Class="pg-send" Type="AntDesign.ButtonType.Primary" Loading="@busy" Disabled="@(busy || string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(model))" OnClick="@Send">发送</AntDesign.Button>
+            <AntDesign.Button Disabled="@busy" OnClick="@ClearConversation">清空</AntDesign.Button>
         </div>
     </div>
 

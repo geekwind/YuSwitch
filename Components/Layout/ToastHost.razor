@@ -3,17 +3,10 @@
 
 @if (items.Count > 0)
 {
-    <div class="eg-toast-wrap">
+    <div class="eg-toast-wrap" aria-live="polite">
         @foreach (var t in items)
         {
-            <div class="eg-toast @t.Kind" @onclick="() => Toasts.Dismiss(t.Id)">
-                <span class="eg-toast-icon">
-                    @if (t.Kind == "ok") { <Icon Name="check-circle" /> }
-                    else if (t.Kind == "err") { <Icon Name="x-circle" /> }
-                    else { <Icon Name="info" /> }
-                </span>
-                <span>@t.Message</span>
-            </div>
+            <AntDesign.Alert Type="@(t.Kind == "ok" ? AntDesign.AlertType.Success : t.Kind == "err" ? AntDesign.AlertType.Error : AntDesign.AlertType.Info)" Message="@t.Message" ShowIcon="true" Closable="true" OnClose="@(() => Toasts.Dismiss(t.Id))" />
         }
     </div>
 }

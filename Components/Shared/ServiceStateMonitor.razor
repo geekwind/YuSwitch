@@ -5,7 +5,7 @@
 
 @if (loading)
 {
-    <div class="text-muted small">加载服务状态中...</div>
+    <AntDesign.Spin Tip="加载服务状态中..." />
 }
 else if (serviceStates is null || serviceStates.Count == 0)
 {
