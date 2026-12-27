@@ -28,7 +28,7 @@ window.egSetFavicon = function (logoType, logoValue, appName) {
         const ctx = c.getContext('2d');
         // Rounded-square brand background.
         const r = 14;
-        ctx.fillStyle = '#9184d9';
+        ctx.fillStyle = '#2563eb';
         ctx.beginPath();
         ctx.moveTo(r, 0);
         ctx.arcTo(size, 0, size, size, r);
@@ -64,12 +64,11 @@ window.egReadFile = function (inputEl) {
     });
 };
 
-// --- Theme (dark default / light), persisted in localStorage. ---
-// Dark is the product default: <html data-theme> always gets a value,
-// and app.css's :root tokens are the dark set (light is the override layer).
+// --- Theme (light default / dark optional), persisted in localStorage. ---
+// Light is the product default: the console opens as a clean blue-on-white workspace.
 window.egGetTheme = function () {
-    try { return localStorage.getItem('eg-theme') || 'dark'; }
-    catch (e) { return 'dark'; }
+    try { return localStorage.getItem('eg-theme') === 'dark' ? 'dark' : 'light'; }
+    catch (e) { return 'light'; }
 };
 
 window.egSetTheme = function (theme) {
@@ -108,7 +107,7 @@ window.egScrollToTop = function () {
 (function () {
     try {
         const storedTheme = localStorage.getItem('eg-theme');
-        const t = storedTheme === 'light' ? 'light' : 'dark';
+        const t = storedTheme === 'dark' ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', t);
         if (localStorage.getItem('eg-rail') === 'collapsed')
             document.documentElement.setAttribute('data-rail', 'collapsed');

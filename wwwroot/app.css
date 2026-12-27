@@ -1,6 +1,6 @@
 /* ==========================================================================
-   YuSwitch — Nocturne 设计系统
-   深色控制台为默认（:root 即深色 token），[data-theme="light"] 为浅色覆盖层。
+   YuSwitch — 明亮蓝调运营控制台
+   浅色控制台为默认（:root 即浅色 token），[data-theme="dark"] 为可选深色模式。
    命名沿用 --eg-* 前缀；组件规则大多只读变量，页面 markup 不需要感知主题。
    ========================================================================== */
 
@@ -18,126 +18,122 @@
     font-display: swap;
 }
 
-:root {
-    /* 品牌 accent：blurple，线与微光，不做大面积填色 */
-    --eg-primary: #9184d9;
-    --eg-primary-2: #7972a9;          /* accent 次级（按服务进度条等） */
-    --eg-accent-text: #d2cefd;        /* 正文尺寸的 accent 文本（模型名等） */
-    --eg-primary-600: #7a6fc7;
-    --eg-primary-700: #6b60b8;
-    --eg-primary-soft: rgba(145, 132, 217, 0.14);
-    --eg-accent: #9184d9;
-
-    /* 中性色阶 */
-    --eg-bg: #161826;                 /* 页面底 */
-    --eg-surface: #1c1f30;            /* 卡片面 */
-    --eg-surface-2: #1f2233;          /* 次级面（表头 / 展开行 / tab 选中） */
-    --eg-input: #151725;              /* 输入框底 */
-    --eg-code: #12141f;               /* 代码块 / pre 底 */
-    --eg-border: #2e3145;
-    --eg-border-soft: #242739;        /* 表格行分隔等弱边框 */
-    --eg-border-strong: #3a3f58;
-    --eg-hover: #232741;              /* 行 hover / 轨道底 */
-    --eg-grid: #262a3c;               /* 图表网格线 */
-
-    --eg-text: #e9e9ed;
-    --eg-text-2: #a4a7bb;
-    --eg-text-3: #75798c;
-
-    /* 侧栏 */
-    --eg-side-1: #191b2a;
-    --eg-side-2: #191b2a;
-    --eg-side-text: #e9e9ed;
-    --eg-side-text-dim: rgba(233, 236, 246, 0.55);
-
-    /* 顶栏（毛玻璃） */
-    --eg-bar: rgba(22, 24, 38, 0.86);
-
-    /* 语义色 */
-    --eg-success: #7fbf9a;
-    --eg-success-soft: rgba(127, 191, 154, 0.16);
-    --eg-danger: #e08a86;
-    --eg-danger-soft: rgba(224, 138, 134, 0.16);
-    --eg-warning: #d9b26f;
-    --eg-warning-soft: #221d12;
-    --eg-warning-line: #4a3f22;
-    --eg-info: #8fb3d9;
-    --eg-info-soft: rgba(143, 179, 217, 0.14);
-
-    /* 图表系列色（SVG 图表从这里取色，不要硬编码） */
-    --eg-chart-1: #9184d9;
-    --eg-chart-2: #7fbf9a;
-    --eg-chart-3: #e08a86;
-    --eg-chart-4: #d9b26f;
-    --eg-chart-5: #7972a9;
-
-    /* 圆角：卡片 8，按钮/输入 6-7，药丸 99 */
-    --eg-radius-sm: 6px;
-    --eg-radius: 7px;
-    --eg-radius-lg: 8px;
-    /* 阴影只在抽屉用；其余层级用 1px 边框表达 */
-    --eg-shadow-sm: none;
-    --eg-shadow: none;
-    --eg-shadow-lg: -24px 0 60px rgba(0, 0, 0, 0.5);
-
-    --eg-ring: 0 0 0 3px rgba(145, 132, 217, 0.25);
-}
-
 /* ==========================================================================
-   浅色变体：只覆盖 token，组件规则全部复用。
-   注意侧栏在浅色下必须一起变浅（深侧栏文字对比度只有 1.1:1）。
+   YuSwitch — 明亮蓝调运营控制台
+   默认浅色：白色侧栏 + 浅灰画布 + 蓝色主操作，适合日常运营工作流。
    ========================================================================== */
+:root {
+    --eg-primary: #2563eb;
+    --eg-primary-2: #3b82f6;
+    --eg-accent-text: #1d4ed8;
+    --eg-primary-600: #1d4ed8;
+    --eg-primary-700: #1e40af;
+    --eg-primary-soft: #eff6ff;
+    --eg-accent: #2563eb;
+    --eg-on-primary: #ffffff;
 
-[data-theme="light"] {
-    --eg-primary: #5d5294;            /* 浅底上 accent 需更深一档 */
-    --eg-primary-2: #7972a9;
-    --eg-accent-text: #5d5294;
-    --eg-primary-600: #4a4182;
-    --eg-primary-700: #3f3873;
-    --eg-primary-soft: rgba(93, 82, 148, 0.10);
-    --eg-accent: #5d5294;
-
-    --eg-bg: #f3f5fe;
+    --eg-bg: #f5f7fb;
     --eg-surface: #ffffff;
-    --eg-surface-2: #f7f8ff;
-    --eg-input: #f7f8ff;
-    --eg-code: #f3f5fe;
-    --eg-border: #e0e3f2;
-    --eg-border-soft: #ebedf8;
-    --eg-border-strong: #cdd2e8;
-    --eg-hover: #f3f4fe;
-    --eg-grid: #e9ebf7;
+    --eg-surface-2: #f8fafc;
+    --eg-surface-3: #f1f5f9;
+    --eg-input: #ffffff;
+    --eg-code: #f8fafc;
+    --eg-border: #e2e8f0;
+    --eg-border-soft: #edf1f5;
+    --eg-border-strong: #cbd5e1;
+    --eg-control-border: #cbd5e1;
+    --eg-hover: #f1f5f9;
+    --eg-grid: #e2e8f0;
 
-    --eg-text: #292b31;
-    --eg-text-2: #595d6c;
-    --eg-text-3: #75798c;
+    --eg-text: #172033;
+    --eg-text-2: #475569;
+    --eg-text-3: #64748b;
 
     --eg-side-1: #ffffff;
-    --eg-side-2: #ffffff;
-    --eg-side-text: #292b31;
-    --eg-side-text-dim: #75798c;
+    --eg-side-2: #f8fafc;
+    --eg-side-text: #172033;
+    --eg-side-text-dim: #64748b;
+    --eg-bar: rgba(255, 255, 255, 0.94);
+    --eg-overlay: rgba(15, 23, 42, 0.38);
 
-    --eg-bar: rgba(243, 245, 254, 0.88);
+    --eg-success: #15803d;
+    --eg-success-soft: #ecfdf3;
+    --eg-danger: #dc2626;
+    --eg-danger-soft: #fef2f2;
+    --eg-warning: #b45309;
+    --eg-warning-soft: #fffbeb;
+    --eg-warning-line: #fde68a;
+    --eg-info: #0369a1;
+    --eg-info-soft: #f0f9ff;
 
-    --eg-success: #3f7f5f;
-    --eg-success-soft: rgba(63, 127, 95, 0.12);
-    --eg-danger: #a8443f;
-    --eg-danger-soft: rgba(168, 68, 63, 0.10);
-    --eg-warning: #8a6520;
-    --eg-warning-soft: #fdf6e6;
-    --eg-warning-line: #e8d9ae;
-    --eg-info: #3b6d94;
-    --eg-info-soft: rgba(59, 109, 148, 0.10);
+    --eg-chart-1: #2563eb;
+    --eg-chart-2: #14b8a6;
+    --eg-chart-3: #ef4444;
+    --eg-chart-4: #f59e0b;
+    --eg-chart-5: #8b5cf6;
 
-    --eg-chart-1: #5d5294;
-    --eg-chart-2: #3f7f5f;
-    --eg-chart-3: #a8443f;
-    --eg-chart-4: #8a6520;
-    --eg-chart-5: #7972a9;
-
-    --eg-shadow-lg: -24px 0 60px rgba(41, 43, 49, 0.18);
-    --eg-ring: 0 0 0 3px rgba(93, 82, 148, 0.20);
+    --eg-radius-sm: 6px;
+    --eg-radius: 8px;
+    --eg-radius-lg: 10px;
+    --eg-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --eg-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    --eg-shadow-lg: -20px 0 48px rgba(15, 23, 42, 0.16);
+    --eg-ring: 0 0 0 3px rgba(37, 99, 235, 0.22);
 }
+
+/* 深色为可选模式，保持蓝色技术感，但不再使用紫灰黑作为默认视觉。 */
+[data-theme="dark"] {
+    color-scheme: dark;
+    --eg-primary: #60a5fa;
+    --eg-primary-2: #93c5fd;
+    --eg-accent-text: #bfdbfe;
+    --eg-primary-600: #3b82f6;
+    --eg-primary-700: #2563eb;
+    --eg-primary-soft: rgba(59, 130, 246, 0.16);
+    --eg-accent: #60a5fa;
+    --eg-on-primary: #0f172a;
+    --eg-bg: #0f172a;
+    --eg-surface: #172033;
+    --eg-surface-2: #1e293b;
+    --eg-surface-3: #111c30;
+    --eg-input: #111827;
+    --eg-code: #0b1220;
+    --eg-border: #334155;
+    --eg-border-soft: #263449;
+    --eg-border-strong: #475569;
+    --eg-control-border: #64748b;
+    --eg-hover: #24344d;
+    --eg-grid: #334155;
+    --eg-text: #f8fafc;
+    --eg-text-2: #cbd5e1;
+    --eg-text-3: #94a3b8;
+    --eg-side-1: #111827;
+    --eg-side-2: #111827;
+    --eg-side-text: #f8fafc;
+    --eg-side-text-dim: #94a3b8;
+    --eg-bar: rgba(15, 23, 42, 0.94);
+    --eg-overlay: rgba(2, 6, 23, 0.66);
+    --eg-success: #4ade80;
+    --eg-success-soft: rgba(34, 197, 94, 0.16);
+    --eg-danger: #f87171;
+    --eg-danger-soft: rgba(239, 68, 68, 0.16);
+    --eg-warning: #fbbf24;
+    --eg-warning-soft: rgba(245, 158, 11, 0.16);
+    --eg-warning-line: #92400e;
+    --eg-info: #38bdf8;
+    --eg-info-soft: rgba(14, 165, 233, 0.16);
+    --eg-chart-1: #60a5fa;
+    --eg-chart-2: #2dd4bf;
+    --eg-chart-3: #f87171;
+    --eg-chart-4: #fbbf24;
+    --eg-chart-5: #a78bfa;
+    --eg-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.22);
+    --eg-shadow: 0 8px 24px rgba(0, 0, 0, 0.26);
+    --eg-shadow-lg: -20px 0 48px rgba(0, 0, 0, 0.44);
+    --eg-ring: 0 0 0 3px rgba(96, 165, 250, 0.28);
+}
+
+[data-theme="light"] { color-scheme: light; }
 
 /* ---------- 基础 ---------- */
 
@@ -207,7 +203,7 @@ a, .btn-link {
 
     a:hover { color: var(--eg-accent-text); }
 
-::selection { background: rgba(145, 132, 217, 0.30); }
+::selection { background: rgba(37, 99, 235, 0.18); }
 
 :focus-visible {
     outline: 2px solid var(--eg-primary);
@@ -827,7 +823,7 @@ a, .btn-link {
         border-color: var(--eg-primary);
     }
 
-        .eg-switch.on .eg-switch-knob { left: 23px; background: #f3f5fe; }
+        .eg-switch.on .eg-switch-knob { left: 23px; background: var(--eg-surface-2); }
 
 /* ---------- 药丸 / 徽章 ---------- */
 
@@ -967,7 +963,7 @@ textarea.form-control { height: auto; padding: 8px 11px; }
 
 /* ---------- 模态 ---------- */
 
-.eg-modal-backdrop { background: rgba(9, 10, 16, 0.62); }
+.eg-modal-backdrop { background: var(--eg-overlay); }
 
 .modal-content {
     background: var(--eg-surface);
@@ -1058,7 +1054,7 @@ pre.bg-light { background: var(--eg-code) !important; color: var(--eg-text-2); }
     position: fixed;
     inset: 0;
     z-index: 1050;
-    background: rgba(9, 10, 16, 0.6);
+    background: var(--eg-overlay);
     backdrop-filter: blur(2px);
     display: flex;
     justify-content: flex-end;
@@ -1285,11 +1281,11 @@ pre.bg-light { background: var(--eg-code) !important; color: var(--eg-text-2); }
 
 :root {
     color-scheme: dark;
-    --eg-focus: #b7adff;
+    --eg-focus: #60a5fa;
     --eg-touch-target: 44px;
 }
 
-[data-theme="light"] { color-scheme: light; --eg-focus: #4a4182; }
+[data-theme="light"] { color-scheme: light; --eg-focus: #2563eb; }
 
 body { min-width: 320px; overflow-x: hidden; }
 
