@@ -7,14 +7,14 @@
     <meta name="theme-color" content="#f5f7fb" />
     <base href="/" />
     <link rel="stylesheet" href="bootstrap/bootstrap.min.css" />
-    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="app.css?v=5" />
     @* Apply the stored theme before first paint (light is the default) so the
        page doesn't flash the wrong theme. (eg.js loads at the end of body —
        too late for this.) *@
     <script>try { document.documentElement.setAttribute('data-theme', localStorage.getItem('eg-theme') === 'dark' ? 'dark' : 'light'); if (localStorage.getItem('eg-rail') === 'collapsed') document.documentElement.setAttribute('data-rail', 'collapsed'); } catch (e) { }</script>
     @* YuSwitch.styles.css is auto-generated scoped CSS; load conditionally
        so single-file exe (embedded assets, no scoped CSS manifest) doesn't 404. *@
-    <link rel="stylesheet" href="YuSwitch.styles.css" onerror="this.remove()" />
+    <link rel="stylesheet" href="YuSwitch.styles.css?v=5" onerror="this.remove()" />
     <link rel="icon" type="image/png" href="favicon.png" />
     <HeadOutlet />
 </head>

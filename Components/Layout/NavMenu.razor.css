@@ -81,11 +81,11 @@
 
 /* 分组标签：9.5px 大写弱文本 */
 .nav-section {
-    font-size: 9.5px;
+    font-size: 11px;
     color: var(--eg-side-text-dim);
     text-transform: uppercase;
-    letter-spacing: 0.16em;
-    font-weight: 400;
+    letter-spacing: 0.08em;
+    font-weight: 700;
     padding: 14px 10px 6px;
     user-select: none;
 }
@@ -93,16 +93,17 @@
 .nav-item { padding-bottom: 2px; }
 
     .nav-item ::deep .nav-link {
-        color: var(--eg-side-text-dim);
+        color: var(--eg-side-text);
         background: none;
         border: none;
         border-radius: 7px;
-        height: 34px;
+        height: 38px;
         display: flex;
         align-items: center;
         padding: 0 10px;
         width: 100%;
-        font-size: 13.5px;
+        font-size: 14px;
+        font-weight: 500;
         transition: background-color 0.13s ease, color 0.13s ease;
         position: relative;
     }
