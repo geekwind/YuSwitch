@@ -40,9 +40,9 @@
 }
 else if (loadError)
 {
-    <div class="alert alert-danger eg-alert d-flex justify-content-between align-items-center" role="alert">
-        <span>日志加载失败，请检查服务状态后重试。</span>
-        <button class="btn btn-sm btn-outline-danger" @onclick="LoadAsync">重试</button>
+    <div class="d-flex gap-2 align-items-center" role="alert">
+        <Alert Type="AlertType.Error" Message="日志加载失败，请检查服务状态后重试。" ShowIcon="true" />
+        <Button Danger="true" Size="ButtonSize.Small" OnClick="LoadAsync">重试</Button>
     </div>
 }
 else if (logs is null || logs.Count == 0)
