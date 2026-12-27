@@ -1,9 +1,13 @@
+@using AntDesign
 @page "/users"
 @inject HttpClient Http
 @inject AppSettingsService Settings
 @inject ToastService Toasts
 @inject IJSRuntime JS
 @using YuSwitch.Services
+
+<Modal Visible="false" />
+<Drawer Visible="false" />
 
 <PageTitle>用户与计费</PageTitle>
 
@@ -12,13 +16,18 @@
         <h1 class="eg-title">用户与计费</h1>
         <p class="eg-sub">管理用户余额（人民币元 ¥，内部 10 位小数精确计量，支持美元换算 1 USD = ¥@Settings.UsdToCnyRate）、充值流水与订阅套餐</p>
     </div>
-    <button class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" Size="14" /> 新建用户</button>
+    <AntDesign.Button Type="ButtonType.Primary" OnClick="OpenCreate"><YuSwitch.Components.Shared.Icon Name="plus" Size="14" /> 新建用户</AntDesign.Button>
 </div>
 
 @if (users is not null)
 {
     var totalBal = users.Sum(u => u.Balance);
     var totalSpent = users.Sum(u => u.TotalSpent);
+    <div class="billing-ant-statistics mb-4">
+        <Statistic Title="用户总数" Value="@users.Count" />
+        <Statistic Title="账户总余额" Value="@UiFormat.Yuan(totalBal)" />
+        <Statistic Title="累计消费" Value="@UiFormat.Yuan(totalSpent)" />
+    </div>
     <div class="eg-statbar mb-4">
         <div class="eg-statcell">
             <div class="eg-statcell-label">用户总数</div>
@@ -103,7 +112,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="userCreateTitle" data-dialog-title>新建用户</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseCreate"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseCreate"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -152,7 +161,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="userEditTitle" data-dialog-title>编辑用户 #@editingUser.Id (@editingUser.Email)</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseEdit"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseEdit"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -205,7 +214,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="userAdjustTitle" data-dialog-title>充值 / 调账 — @adjustTarget.Email</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseAdjust"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseAdjust"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <div class="alert alert-light border py-2 small mb-3">
@@ -270,7 +279,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="userSubsTitle" data-dialog-title>订阅管理 — @subUser.Email</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseSubs"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseSubs"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <div class="row g-2 mb-3 align-items-end">
@@ -306,7 +315,7 @@ else
                     }
                     else
                     {
-                        <table class="table table-sm align-middle">
+                        <table class="ant-table ant-table-small align-middle">
                             <thead>
                                 <tr><th>分组</th><th>状态</th><th>日用量 / 上限</th><th>周用量 / 上限</th><th>月用量 / 上限</th><th>到期时间</th><th class="text-end">操作</th></tr>
                             </thead>
@@ -346,7 +355,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="userLedgerTitle" data-dialog-title>余额流水 — @ledgerUser.Email</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseLedger"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseLedger"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <div class="d-flex gap-4 mb-3 small">
@@ -363,7 +372,7 @@ else
                     }
                     else
                     {
-                        <table class="table table-sm align-middle">
+                        <table class="ant-table ant-table-small align-middle">
                             <thead>
                                 <tr><th>时间</th><th>类型</th><th class="text-end">变动 (¥)</th><th>参考</th><th>备注</th></tr>
                             </thead>

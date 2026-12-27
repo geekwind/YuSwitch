@@ -1,9 +1,13 @@
+@using AntDesign
 @page "/groups"
 @inject HttpClient Http
 @inject AppSettingsService Settings
 @inject ToastService Toasts
 @inject IJSRuntime JS
 @using YuSwitch.Services
+
+<Modal Visible="false" />
+<Drawer Visible="false" />
 
 <PageTitle>分组与订阅</PageTitle>
 
@@ -21,11 +25,11 @@
         </div>
         @if (tab == "groups")
         {
-            <button class="btn btn-primary btn-sm" @onclick="OpenCreateGroup"><Icon Name="plus" Size="13" /> 新建分组</button>
+            <AntDesign.Button Type="ButtonType.Primary" Size="ButtonSize.Small" OnClick="OpenCreateGroup"><YuSwitch.Components.Shared.Icon Name="plus" Size="13" /> 新建分组</AntDesign.Button>
         }
         else
         {
-            <button class="btn btn-primary btn-sm" @onclick="OpenCreatePlan"><Icon Name="plus" Size="13" /> 新建套餐</button>
+            <AntDesign.Button Type="ButtonType.Primary" Size="ButtonSize.Small" OnClick="OpenCreatePlan"><YuSwitch.Components.Shared.Icon Name="plus" Size="13" /> 新建套餐</AntDesign.Button>
         }
     </div>
 </div>
@@ -44,7 +48,7 @@
     {
         <div class="card">
             <div class="table-responsive">
-                <table class="table table-sm table-hover align-middle mb-0">
+                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
                     <thead>
                         <tr>
                             <th>分组名称</th>
@@ -120,7 +124,7 @@ else
     {
         <div class="card">
             <div class="table-responsive">
-                <table class="table table-sm table-hover align-middle mb-0">
+                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
                     <thead>
                         <tr>
                             <th>套餐名称</th>
@@ -174,7 +178,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="groupModalTitle" data-dialog-title>@(editGroupId == 0 ? "新建分组" : $"编辑分组 #{editGroupId}")</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseGroupModal"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseGroupModal"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <div class="row g-3 mb-3">
@@ -319,7 +323,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="planModalTitle" data-dialog-title>@(editPlanId == 0 ? "新建订阅套餐" : $"编辑套餐 #{editPlanId}")</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="ClosePlanModal"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="ClosePlanModal"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -376,7 +380,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="ratesModalTitle" data-dialog-title>用户专属倍率 — @ratesGroup.Name (默认 @(ratesGroup.RateMultiplier)x)</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseRatesModal"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseRatesModal"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <div class="row g-2 mb-3 align-items-end">

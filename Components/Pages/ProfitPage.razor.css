@@ -32,3 +32,13 @@
     font-weight: 500;
     padding: 0 7px;
 }
+
+.billing-ant-statistics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+
+@media (max-width: 720px) {
+    .billing-ant-statistics { grid-template-columns: 1fr; }
+}

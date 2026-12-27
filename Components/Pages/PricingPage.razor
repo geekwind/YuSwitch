@@ -1,9 +1,13 @@
+@using AntDesign
 @page "/pricing"
 @inject HttpClient Http
 @inject AppSettingsService Settings
 @inject ToastService Toasts
 @inject IJSRuntime JS
 @using YuSwitch.Services
+
+<Modal Visible="false" />
+<Drawer Visible="false" />
 
 <PageTitle>模型定价</PageTitle>
 
@@ -19,9 +23,9 @@
         </div>
         @if (tab == "catalog")
         {
-            <button class="btn btn-outline-primary btn-sm" @onclick="OpenImport"><Icon Name="download-simple" Size="13" /> 导入 LiteLLM JSON</button>
+            <AntDesign.Button Type="ButtonType.Default" Size="ButtonSize.Small" OnClick="OpenImport"><YuSwitch.Components.Shared.Icon Name="download-simple" Size="13" /> 导入 LiteLLM JSON</AntDesign.Button>
         }
-        <button class="btn btn-ghost btn-sm" @onclick="LoadAsync"><Icon Name="arrow-clockwise" Size="13" /> 刷新</button>
+        <AntDesign.Button Type="ButtonType.Text" Size="ButtonSize.Small" OnClick="LoadAsync"><YuSwitch.Components.Shared.Icon Name="arrow-clockwise" Size="13" /> 刷新</AntDesign.Button>
     </div>
 </div>
 
@@ -109,7 +113,7 @@
     {
         <div class="card">
             <div class="table-responsive">
-                <table class="table table-sm table-hover align-middle mb-0">
+                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
                     <thead>
                         <tr>
                             <th>模型名</th>
@@ -178,7 +182,7 @@ else
     {
         <div class="card">
             <div class="table-responsive">
-                <table class="table table-sm table-hover align-middle mb-0">
+                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
                     <thead>
                         <tr>
                             <th>服务</th>
@@ -293,7 +297,7 @@ else
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="importModalTitle" data-dialog-title>导入 LiteLLM 价格表 JSON</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseImport"><Icon Name="x" Size="14" /></button>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseImport"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
                 </div>
                 <div class="modal-body">
                     <p class="small text-muted">粘贴 <code>model_prices_and_context_window.json</code> 内容，自动转换 USD/token → USD/1M tokens 并识别 200K 长上下文倍率。</p>
