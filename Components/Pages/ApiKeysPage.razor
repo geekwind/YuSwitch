@@ -13,7 +13,7 @@
         <h1 class="eg-title">API Key 管理</h1>
         <p class="eg-sub">客户端凭此 Key 接入网关</p>
     </div>
-    <button class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" Size="14" /> 新建 Key</button>
+    <AntDesign.Button Type="AntDesign.ButtonType.Primary" Icon="plus" OnClick="OpenCreate">新建 Key</AntDesign.Button>
 </div>
 
 <div class="card mb-4">
@@ -107,7 +107,7 @@ else
                 <div class="modal-body">
                     <div class="mb-3">
                         <label class="form-label">名称</label>
-                        <input class="form-control" @bind="editing.Name" />
+                        <AntDesign.Input @bind-Value="editing.Name" />
                     </div>
                     <div class="mb-3">
                         <label class="form-label">@(editing.Id == 0 ? "Key (留空自动生成)" : "Key")</label>
@@ -119,7 +119,7 @@ else
                     </div>
                     <div class="mb-3">
                         <label class="form-label">允许模型 (逗号分隔, * 表示全部) <HelpIcon Text="逗号分隔的模型名白名单，*=全部允许。客户端只能请求这些模型，其余返回 404。" /></label>
-                        <input class="form-control" @bind="editing.AllowedModels" />
+                        <AntDesign.Input @bind-Value="editing.AllowedModels" />
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-6">
@@ -133,7 +133,7 @@ else
                     </div>
                     <div class="mb-3">
                         <label class="form-label">IP 白名单 (逗号分隔，支持 CIDR；留空 = 不限) <HelpIcon Text="逗号分隔的 IPv4 或 CIDR（如 192.168.1.0/24）。留空=不限。不支持 IPv6 CIDR。" /></label>
-                        <input class="form-control font-monospace" placeholder="192.168.1.0/24, 10.0.0.5" @bind="editing.IpAllowlist" />
+                        <AntDesign.Input Placeholder="192.168.1.0/24, 10.0.0.5" @bind-Value="editing.IpAllowlist" />
                     </div>
                     <div class="mb-3">
                         <label class="form-label">过期时间 (留空 = 永久) <HelpIcon Text="Key 失效时间，留空=永久。过期后该 Key 返回 401。" /></label>
