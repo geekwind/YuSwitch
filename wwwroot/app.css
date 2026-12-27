@@ -45,14 +45,14 @@
     --eg-hover: #f1f5f9;
     --eg-grid: #e2e8f0;
 
-    --eg-text: #172033;
-    --eg-text-2: #475569;
-    --eg-text-3: #64748b;
+    --eg-text: #111827;
+    --eg-text-2: #1f2937;
+    --eg-text-3: #374151;
 
     --eg-side-1: #ffffff;
     --eg-side-2: #f8fafc;
     --eg-side-text: #172033;
-    --eg-side-text-dim: #64748b;
+    --eg-side-text-dim: #374151;
     --eg-bar: rgba(255, 255, 255, 0.94);
     --eg-overlay: rgba(15, 23, 42, 0.38);
 
@@ -227,7 +227,7 @@ a, .btn-link {
     .eg-pagehead .eg-title { margin: 0; }
 
     .eg-pagehead .eg-sub {
-        color: var(--eg-text-3);
+        color: var(--eg-text-2);
         font-size: 13px;
         margin: 6px 0 0;
     }
@@ -374,7 +374,7 @@ a, .btn-link {
 .text-success { color: var(--eg-success) !important; }
 .text-danger { color: var(--eg-danger) !important; }
 .text-warning { color: var(--eg-warning) !important; }
-.text-muted { color: var(--eg-text-3) !important; }
+.text-muted { color: var(--eg-text-2) !important; }
 
 /* ---------- Logo 选择器 ---------- */
 
@@ -1331,3 +1331,36 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
         transition-duration: 0.01ms !important;
     }
 }
+
+/* Light-console contrast pass: primary content is near-black, not gray. */
+[data-theme="light"] {
+    --eg-text: #111827;
+    --eg-text-2: #1f2937;
+    --eg-text-3: #374151;
+    --eg-side-text-dim: #374151;
+}
+
+[data-theme="light"] .card-header,
+[data-theme="light"] .eg-gthead,
+[data-theme="light"] .table > thead > tr > th {
+    color: #111827;
+    font-weight: 600;
+}
+
+[data-theme="light"] .form-label,
+[data-theme="light"] .form-check-label,
+[data-theme="light"] .eg-label,
+[data-theme="light"] .eg-section-head,
+[data-theme="light"] .eg-statcell-label,
+[data-theme="light"] .eg-statcell-sub,
+[data-theme="light"] .eg-pagehead .eg-sub,
+[data-theme="light"] .eg-drawer-sub,
+[data-theme="light"] .eg-hint {
+    color: #1f2937;
+}
+
+[data-theme="light"] .nav-section { color: #374151; font-weight: 600; }
+[data-theme="light"] .nav-link { color: #111827; }
+[data-theme="light"] .nav-link.active { color: #1d4ed8; font-weight: 600; }
+[data-theme="light"] .eg-kpi-label,
+[data-theme="light"] .eg-kpi-foot { color: #1f2937; }
