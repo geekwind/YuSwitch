@@ -168,18 +168,18 @@ YuSwitch --urls "http://localhost:9090" --Configuration:Path="config.json"
 
 ### Docker
 
-```dockerfile
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
-WORKDIR /app
-COPY publish/YuSwitch .
-EXPOSE 5078
-ENTRYPOINT ["./YuSwitch", "--urls", "http://0.0.0.0:5078"]
-```
+新部署请在仓库根目录执行以下命令。镜像在容器内监听 5078，示例仅将端口发布到宿主机回环地址，供本机或反向代理使用。通过环境变量明确指定持久化目录中的数据库。
 
 ```bash
-docker build -t simpleone-api .
-docker run -d -p 5078:5078 -v $(pwd)/data:/app/data simpleone-api
+mkdir -p data
+docker build -t yuswitch:local .
+docker run -d --name yuswitch --restart unless-stopped \
+  -p 127.0.0.1:5078:5078 -v "$PWD/data:/app/data" \
+  -e Database__Path=/app/data/simpleone.db yuswitch:local
+curl -fsS http://127.0.0.1:5078/health
 ```
+
+更新已有容器前，请先核对原来的数据库路径、挂载和端口。旧容器未设置数据库路径时，文件通常位于 `/app/simpleone.db`，只挂载 `/app/data` 不会保存它。请停写后完整备份数据库及存在的 WAL 和 SHM 文件，确认新容器使用原数据，再替换旧容器。保留原容器和升级前的数据库副本以便回滚。
 
 ### systemd (Linux)
 
