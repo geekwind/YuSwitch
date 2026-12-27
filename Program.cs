@@ -228,6 +228,7 @@ builder.Services.AddSingleton<WebSearchService>();
 builder.Services.AddSingleton<GatewayService>();
 
 // --- Blazor ---
+builder.Services.AddAntDesign();
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 // HttpClient for Blazor components. NavigationManager resolves in both the

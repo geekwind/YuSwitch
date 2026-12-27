@@ -1,3 +1,4 @@
+﻿@using AntDesign
 @page "/dispatch-trace"
 @inject HttpClient Http
 @inject ToastService Toasts
@@ -14,9 +15,7 @@
     </div>
     <div class="d-flex gap-3 align-items-center">
         <RealtimeStatus />
-        <button class="btn btn-outline-primary btn-sm" @onclick="LoadAsync" disabled="@refreshing">
-            @if (refreshing) { <span class="spinner-border spinner-border-sm"></span> } else { <text>刷新</text> }
-        </button>
+        <Button Type="ButtonType.Primary" Size="ButtonSize.Small" Loading="@refreshing" OnClick="LoadAsync">刷新</Button>
     </div>
 </div>
 
@@ -31,14 +30,12 @@
 
 @if (loading)
 {
-    <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+    <Spin Tip="加载中..." />
 }
 else if (loadError)
 {
-    <div class="alert alert-danger d-flex justify-content-between align-items-center">
-        <span>路由数据加载失败，请检查服务状态后重试。</span>
-        <button class="btn btn-sm btn-outline-danger" @onclick="LoadAsync">重试</button>
-    </div>
+    <Alert Type="AlertType.Error" Message="路由数据加载失败，请检查服务状态后重试。" ShowIcon="true" />
+    <Button Danger="true" Size="ButtonSize.Small" OnClick="LoadAsync">重试</Button>
 }
 else if (logs is null || logs.Count == 0)
 {

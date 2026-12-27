@@ -1,3 +1,4 @@
+﻿@using AntDesign
 @page "/realtime"
 @inject RealtimeNotificationService Notifications
 @inject HttpClient Http
@@ -10,36 +11,18 @@
         <h1 class="eg-title">实时订阅管理</h1>
         <p class="eg-sub">查看当前所有活跃的实时通知订阅</p>
     </div>
-    <button class="btn btn-outline-secondary btn-sm" @onclick="LoadAsync">刷新</button>
+    <Button Size="ButtonSize.Small" OnClick="LoadAsync">刷新</Button>
 </div>
 
 <!-- 内部调试数据：紧凑 key-value 状态条，不做仪表盘化 -->
-<div class="eg-statbar">
-    <div class="eg-statcell">
-        <div class="eg-statcell-label">new-log 订阅者</div>
-        <div class="eg-statcell-value">@newLogCount</div>
-        <div class="eg-statcell-sub">正在监听新日志通知</div>
-    </div>
-    <div class="eg-statcell">
-        <div class="eg-statcell-label">service-state 订阅者</div>
-        <div class="eg-statcell-value">@serviceStateCount</div>
-        <div class="eg-statcell-sub">正在监听服务状态变化</div>
-    </div>
-    <div class="eg-statcell">
-        <div class="eg-statcell-label">总连接数</div>
-        <div class="eg-statcell-value">@totalConnections</div>
-        <div class="eg-statcell-sub">活跃浏览器标签页</div>
-    </div>
-    <div class="eg-statcell">
-        <div class="eg-statcell-label">最后广播</div>
-        <div class="eg-statcell-value">@lastBroadcast</div>
-        <div class="eg-statcell-sub">new-log 最后触发时间</div>
-    </div>
-</div>
+<Row Gutter="16" Class="mb-3">
+    <Col Span="6"><Card><Statistic Title="new-log 订阅者" Value="@newLogCount" /></Card></Col>
+    <Col Span="6"><Card><Statistic Title="service-state 订阅者" Value="@serviceStateCount" /></Card></Col>
+    <Col Span="6"><Card><Statistic Title="总连接数" Value="@totalConnections" /></Card></Col>
+    <Col Span="6"><Card><Statistic Title="最后广播" Value="@lastBroadcast" /></Card></Col>
+</Row>
 
-<div class="card mb-3">
-    <div class="card-header">订阅者列表</div>
-    <div class="card-body">
+<Card Class="mb-3" Title="订阅者列表">
         @if (subscribers.Count == 0)
         {
             <p class="text-muted text-center my-4">暂无活跃订阅</p>
@@ -71,12 +54,9 @@
                 </tbody>
             </table>
         }
-    </div>
-</div>
+</Card>
 
-<div class="card mb-3">
-    <div class="card-header">跨标签页同步状态</div>
-    <div class="card-body">
+<Card Class="mb-3" Title="跨标签页同步状态">
         @if (syncUsers.Count == 0)
         {
             <p class="text-muted text-center my-4">暂无活跃的跨标签页同步用户</p>
@@ -101,8 +81,7 @@
                 </tbody>
             </table>
         }
-    </div>
-</div>
+</Card>
 
 @code {
     private int newLogCount;
