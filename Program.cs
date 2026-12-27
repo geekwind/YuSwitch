@@ -240,6 +240,7 @@ builder.Services.AddSingleton<GatewayService>();
 // --- Blazor ---
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
+builder.Services.AddAntDesign();
 // HttpClient for Blazor components. NavigationManager resolves in both the
 // prerender scope and the interactive circuit scope (where HttpContext is
 // null), and its BaseUri reflects the actual host/port the browser used.

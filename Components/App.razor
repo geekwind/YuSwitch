@@ -7,6 +7,7 @@
     <meta name="theme-color" content="#f5f7fb" />
     <base href="/" />
     <link rel="stylesheet" href="bootstrap/bootstrap.min.css" />
+    <link href="_content/AntDesign/css/ant-design-blazor.css" rel="stylesheet" />
     <link rel="stylesheet" href="app.css?v=5" />
     @* Apply the stored theme before first paint (light is the default) so the
        page doesn't flash the wrong theme. (eg.js loads at the end of body —
@@ -21,7 +22,9 @@
 
 <body>
     <Routes @rendermode="InteractiveServer" />
+    <AntDesign.AntContainer @rendermode="InteractiveServer" />
     <script src="_framework/blazor.web.js"></script>
+    <script src="_content/AntDesign/js/ant-design-blazor.js"></script>
     <script src="js/eg.js?v=4"></script>
 </body>
 

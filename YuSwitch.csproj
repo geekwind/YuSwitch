@@ -26,6 +26,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="AntDesign" Version="1.6.2" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.*">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
@@ -65,12 +66,9 @@
   <!-- The scoped-CSS bundle (YuSwitch.styles.css) is build-generated, so
        the static wwwroot glob above never sees it. Inject it into the embedded
        manifest so a lone single-file exe still serves component styles. -->
-  <Target Name="EmbedScopedCssBundle"
-          DependsOnTargets="BundleScopedCssFiles"
-          BeforeTargets="AssignTargetPaths;_CalculateEmbeddedFilesManifestInputs">
+  <Target Name="EmbedScopedCssBundle" DependsOnTargets="BundleScopedCssFiles" BeforeTargets="AssignTargetPaths;_CalculateEmbeddedFilesManifestInputs">
     <ItemGroup Condition="Exists('$(IntermediateOutputPath)scopedcss\bundle\$(TargetName).styles.css')">
-      <EmbeddedResource Include="$(IntermediateOutputPath)scopedcss\bundle\$(TargetName).styles.css"
-                        Link="wwwroot\$(TargetName).styles.css" />
+      <EmbeddedResource Include="$(IntermediateOutputPath)scopedcss\bundle\$(TargetName).styles.css" Link="wwwroot\$(TargetName).styles.css" />
     </ItemGroup>
   </Target>
 
