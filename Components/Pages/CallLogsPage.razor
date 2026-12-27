@@ -18,9 +18,7 @@
         <RealtimeStatus />
         <div class="d-flex gap-2 align-items-center">
             <Switch Checked="@autoRefresh" CheckedChanged="OnAutoRefreshChanged" CheckedChildren="自动刷新" UnCheckedChildren="暂停刷新" />
-            <button class="btn btn-outline-primary btn-sm" @onclick="LoadAsync" disabled="@refreshing">
-                @if (refreshing) { <span class="spinner-border spinner-border-sm"></span> } else { <text>刷新</text> }
-            </button>
+            <Button Type="ButtonType.Primary" Size="ButtonSize.Small" Loading="@refreshing" OnClick="LoadAsync">刷新</Button>
         </div>
     </div>
 </div>
@@ -130,8 +128,8 @@ else
     <div class="d-flex justify-content-between align-items-center mt-2">
         <small class="text-muted">共 @total 条 · 第 @(page + 1)/@TotalPages 页</small>
         <div class="btn-group">
-            <button class="btn btn-sm btn-outline-secondary" disabled="@(page == 0)" @onclick="PrevPage">上一页</button>
-            <button class="btn btn-sm btn-outline-secondary" disabled="@(page + 1 >= TotalPages)" @onclick="NextPage">下一页</button>
+            <Button Size="ButtonSize.Small" Disabled="@(page == 0)" OnClick="PrevPage">上一页</Button>
+            <Button Size="ButtonSize.Small" Disabled="@(page + 1 >= TotalPages)" OnClick="NextPage">下一页</Button>
         </div>
     </div>
 }
