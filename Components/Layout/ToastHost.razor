@@ -1,35 +1,18 @@
+@using AntDesign
 @inject ToastService Toasts
 @implements IDisposable
 
-@if (items.Count > 0)
-{
-    <div class="eg-toast-wrap" aria-label="通知" aria-live="polite">
-        @foreach (var t in items)
-        {
-            <button type="button" class="eg-toast @t.Kind" aria-label="关闭通知：@t.Message" @onclick="() => Toasts.Dismiss(t.Id)">
-                <span class="eg-toast-icon">
-                    @if (t.Kind == "ok") { <Icon Name="check-circle" /> }
-                    else if (t.Kind == "err") { <Icon Name="x-circle" /> }
-                    else { <Icon Name="info" /> }
-                </span>
-                <span>@t.Message</span>
-            </button>
-        }
-    </div>
-}
+<div class="eg-toast-wrap" aria-label="通知" aria-live="polite">
+    @foreach (var t in items)
+    {
+        <Alert Type="@(t.Kind == "ok" ? AlertType.Success : t.Kind == "err" ? AlertType.Error : AlertType.Info)" Message="@t.Message" ShowIcon="true" Closable="true" OnClose="@(() => Toasts.Dismiss(t.Id))" />
+    }
+</div>
 
 @code {
     private IReadOnlyCollection<ToastService.Toast> items = Array.Empty<ToastService.Toast>();
-
-    protected override void OnInitialized()
-    {
-        Refresh();
-        Toasts.Changed += OnChanged;
-    }
-
+    protected override void OnInitialized() { Refresh(); Toasts.Changed += OnChanged; }
     private void OnChanged() => InvokeAsync(() => { Refresh(); StateHasChanged(); });
-
     private void Refresh() => items = Toasts.Active.ToList();
-
     public void Dispose() => Toasts.Changed -= OnChanged;
 }
