@@ -90,25 +90,29 @@ public class UsageService : IDisposable
     public void Record(UsageLogEntity entry)
     {
         if (_ch.Writer.TryWrite(entry))
+            Notify(entry);
+    }
+
+    public void Notify(UsageLogEntity entry)
+    {
+        // Notify with context for smart filtering, and ride the full row
+        // along so live views can prepend it without a re-query.
+        var context = new NotificationContext
         {
-            // Notify with context for smart filtering, and ride the full row
-            // along so live views can prepend it without a re-query.
-            var context = new NotificationContext
-            {
-                Model = entry.Model,
-                Service = entry.ServiceName,
-                Provider = entry.ProviderType,
-                NewLogs = new List<NewLogItem> { ToItem(entry) }
-            };
-            _notifications?.Broadcast("new-log", context);
-        }
+            Model = entry.Model,
+            Service = entry.ServiceName,
+            Provider = entry.ProviderType,
+            NewLogs = new List<NewLogItem> { ToItem(entry) }
+        };
+        _notifications?.Broadcast("new-log", context);
     }
 
     private static NewLogItem ToItem(UsageLogEntity e) => new(
         e.Timestamp, e.ApiKeyName, e.Model, e.UpstreamModel, e.ProviderType, e.ServiceName,
         e.Success, e.StatusCode, e.PromptTokens, e.CompletionTokens, e.TotalTokens,
         e.ReasoningTokens, e.CacheCreationTokens, e.CacheReadTokens, e.CacheHit,
-        e.LatencyMs, e.TtftMs, e.Stream, e.PromptPreview, e.ResponsePreview, e.Error);
+        e.LatencyMs, e.TtftMs, e.Stream, e.PromptPreview, e.ResponsePreview, e.Error,
+        e.Cost, e.BillingStatus, e.BaseCost, e.UpstreamCost, e.RateMultiplier, e.GroupName, e.BillingType);
 
     private async Task DrainAsync()
     {
@@ -120,11 +124,34 @@ public class UsageService : IDisposable
                 await using var db = await _dbf.CreateDbContextAsync();
                 // BillingService writes charged rows synchronously in its SQLite
                 // transaction. GatewayService may enqueue the same request's
-                // observability row later, so RequestId is the idempotency fence.
-                // Keep the durable billing row and avoid a second insert.
-                if (!string.IsNullOrEmpty(e.RequestId) &&
-                    await db.UsageLogs.AnyAsync(x => x.RequestId == e.RequestId))
-                    continue;
+                // observability row later, so (ApiKeyId, IdempotencyKey) is the
+                // deduplication key. Merge observability fields into the durable
+                // billing row instead of inserting a second UsageLogs entry.
+                if (e.ApiKeyId is int apiKeyId && !string.IsNullOrEmpty(e.IdempotencyKey))
+                {
+                    var billed = await db.UsageLogs.FirstOrDefaultAsync(
+                        x => x.ApiKeyId == apiKeyId && x.IdempotencyKey == e.IdempotencyKey);
+                    if (billed is not null)
+                    {
+                        billed.UpstreamModel = e.UpstreamModel;
+                        billed.ProviderType = e.ProviderType;
+                        billed.ServiceName = e.ServiceName;
+                        billed.LatencyMs = e.LatencyMs;
+                        billed.TtftMs = e.TtftMs;
+                        billed.Stream = e.Stream;
+                        billed.SessionId = e.SessionId;
+                        billed.PromptPreview = e.PromptPreview;
+                        billed.ResponsePreview = e.ResponsePreview;
+                        billed.ReasoningTokens = Math.Max(billed.ReasoningTokens, e.ReasoningTokens);
+                        billed.CacheCreationTokens = Math.Max(billed.CacheCreationTokens, e.CacheCreationTokens);
+                        billed.CacheReadTokens = Math.Max(billed.CacheReadTokens, e.CacheReadTokens);
+                        billed.CacheHit = billed.CacheHit || e.CacheHit;
+                        if (string.IsNullOrEmpty(billed.RequestId)) billed.RequestId = e.RequestId;
+                        await db.SaveChangesAsync();
+                        consecutiveFailures = 0;
+                        continue;
+                    }
+                }
                 db.UsageLogs.Add(e);
                 await db.SaveChangesAsync();
                 consecutiveFailures = 0;
@@ -157,16 +184,20 @@ public class UsageService : IDisposable
         {
             Total = g.Count(),
             Success = g.Sum(l => l.Success ? 1 : 0),
-            PromptTokens = g.Sum(l => l.PromptTokens),
-            CompletionTokens = g.Sum(l => l.CompletionTokens),
-            TotalTokens = g.Sum(l => l.TotalTokens),
-            ReasoningTokens = g.Sum(l => l.ReasoningTokens),
-            CacheCreationTokens = g.Sum(l => l.CacheCreationTokens),
-            CacheReadTokens = g.Sum(l => l.CacheReadTokens),
+            PromptTokens = g.Sum(l => (long)l.PromptTokens),
+            CompletionTokens = g.Sum(l => (long)l.CompletionTokens),
+            TotalTokens = g.Sum(l => (long)l.TotalTokens),
+            ReasoningTokens = g.Sum(l => (long)l.ReasoningTokens),
+            CacheCreationTokens = g.Sum(l => (long)l.CacheCreationTokens),
+            CacheReadTokens = g.Sum(l => (long)l.CacheReadTokens),
             CacheHitCount = g.Sum(l => l.CacheHit ? 1 : 0),
             AvgLatency = g.Average(l => (double)l.LatencyMs),
             // AVG skips NULLs → averages over rows with a real TTFT only.
             AvgTtft = g.Average(l => l.TtftMs > 0 ? (double?)l.TtftMs : null),
+            TotalCost = g.Sum(l => l.Cost),
+            BaseCost = g.Sum(l => l.BaseCost),
+            UpstreamCost = g.Sum(l => l.UpstreamCost),
+            ChargedCount = g.Sum(l => l.BillingStatus == "charged" ? 1 : 0),
         }).FirstOrDefaultAsync(ct);
 
         var byModel = await Breakdown(q.GroupBy(l => l.Model), ct);
@@ -192,6 +223,10 @@ public class UsageService : IDisposable
             ByService: byService)
         {
             ByApiKey = byApiKey,
+            TotalCost = agg?.TotalCost ?? 0,
+            BaseCost = agg?.BaseCost ?? 0,
+            UpstreamCost = agg?.UpstreamCost ?? 0,
+            ChargedCount = agg?.ChargedCount ?? 0,
         };
     }
 
@@ -227,7 +262,7 @@ public class UsageService : IDisposable
                 Hour: h.ToString("HH:00"),
                 Success: hl?.Count(l => l.Success) ?? 0,
                 Failed: hl?.Count(l => !l.Success) ?? 0,
-                TotalTokens: hl?.Sum(l => l.TotalTokens) ?? 0));
+                TotalTokens: hl?.Sum(l => (long)l.TotalTokens) ?? 0));
         }
         return buckets;
     }
@@ -257,12 +292,12 @@ public class UsageService : IDisposable
 
 public record FilterOptions(List<string> Models, List<string> Services, List<string> Providers);
 
-public record HourlyBucket(string Hour, int Success, int Failed, int TotalTokens);
+public record HourlyBucket(string Hour, int Success, int Failed, long TotalTokens);
 
 public record UsageStats(
     int Total, int Success, int Failed,
-    int PromptTokens, int CompletionTokens, int TotalTokens,
-    int ReasoningTokens, int CacheCreationTokens, int CacheReadTokens, int CacheHitCount,
+    long PromptTokens, long CompletionTokens, long TotalTokens,
+    long ReasoningTokens, long CacheCreationTokens, long CacheReadTokens, int CacheHitCount,
     long AvgLatencyMs, long AvgTtftMs,
     Dictionary<string, int> ByModel, Dictionary<string, int> ByProvider, Dictionary<string, int> ByService)
 {
@@ -270,4 +305,8 @@ public record UsageStats(
     /// so the dashboard fallback constructor <c>new UsageStats(0, ...)</c> keeps
     /// compiling; set via object initializer in GetStatsAsync.</summary>
     public Dictionary<string, int> ByApiKey { get; init; } = new();
+    public long TotalCost { get; init; }
+    public long BaseCost { get; init; }
+    public long UpstreamCost { get; init; }
+    public int ChargedCount { get; init; }
 }

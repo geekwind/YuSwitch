@@ -17,6 +17,7 @@ namespace YuSwitch.Services;
 public class ApiKeyLimiter
 {
     private readonly IDbContextFactory<AppDbContext> _dbf;
+    private readonly ConfigService? _config;
 
     private sealed class KeyState
     {
@@ -28,11 +29,46 @@ public class ApiKeyLimiter
         public DateOnly Day;
         public int DailyCount;
         public bool Seeded;
+        // Real-time in-flight inference requests using this API key.
+        public int InFlight;
+    }
+
+    private sealed class NoopLease : IDisposable
+    {
+        public static readonly NoopLease Instance = new();
+        public void Dispose() { }
+    }
+
+    private sealed class InFlightLease : IDisposable
+    {
+        private readonly KeyState _state;
+        private int _disposed;
+        public InFlightLease(KeyState state) => _state = state;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            lock (_state.Lock)
+            {
+                if (_state.InFlight > 0) _state.InFlight--;
+            }
+        }
+    }
+
+    private sealed class GroupRateState
+    {
+        public readonly object Lock = new();
+        public TokenBucket? Bucket;
+        public int RpmLimit = -1;
     }
 
     private readonly ConcurrentDictionary<int, KeyState> _states = new();
+    private readonly ConcurrentDictionary<string, GroupRateState> _groupStates = new();
 
-    public ApiKeyLimiter(IDbContextFactory<AppDbContext> dbf) => _dbf = dbf;
+    public ApiKeyLimiter(IDbContextFactory<AppDbContext> dbf, ConfigService? config = null)
+    {
+        _dbf = dbf;
+        _config = config;
+    }
 
     /// <summary>Outcome of a limit check; Allowed=false carries the HTTP status
     /// and message the middleware should surface.</summary>
@@ -109,11 +145,83 @@ public class ApiKeyLimiter
                 return LimitResult.Deny(429, $"rate limit exceeded ({key.QpmLimit} requests/min)");
         }
 
+        // Group RPM limit (per user within group, matching sub2api)
+        if (_config?.FindGroup(key.GroupId) is { RpmLimit: > 0 } grp)
+        {
+            var gk = $"{grp.Id}:{key.UserId ?? key.Id}";
+            var gst = _groupStates.GetOrAdd(gk, _ => new GroupRateState());
+            TokenBucket gBucket;
+            lock (gst.Lock)
+            {
+                if (gst.Bucket is null || gst.RpmLimit != grp.RpmLimit)
+                {
+                    gst.Bucket = new TokenBucket(grp.RpmLimit, grp.RpmLimit / 60.0);
+                    gst.RpmLimit = grp.RpmLimit;
+                }
+                gBucket = gst.Bucket;
+            }
+            if (!gBucket.TryTake())
+                return LimitResult.Deny(429, $"group rate limit exceeded ({grp.RpmLimit} requests/min)");
+        }
+
         // Passed everything — count this request against the daily quota.
         if (key.DailyQuota > 0)
             lock (st.Lock) st.DailyCount++;
 
         return LimitResult.Ok;
+    }
+
+    /// <summary>
+    /// Tracks real-time concurrent in-flight requests per API key and enforces
+    /// <see cref="ApiKeyEntity.MaxConcurrency"/> when > 0.
+    /// </summary>
+    public bool TryAcquireInFlight(ApiKeyEntity? key, out IDisposable lease)
+    {
+        if (key is null)
+        {
+            lease = NoopLease.Instance;
+            return true;
+        }
+        var st = _states.GetOrAdd(key.Id, _ => new KeyState());
+        lock (st.Lock)
+        {
+            if (key.MaxConcurrency > 0 && st.InFlight >= key.MaxConcurrency)
+            {
+                lease = NoopLease.Instance;
+                return false;
+            }
+            st.InFlight++;
+        }
+        lease = new InFlightLease(st);
+        return true;
+    }
+
+    public int GetInFlight(int apiKeyId)
+    {
+        if (!_states.TryGetValue(apiKeyId, out var st)) return 0;
+        lock (st.Lock) return st.InFlight;
+    }
+
+    public Dictionary<int, int> GetAllInFlight()
+    {
+        var snap = new Dictionary<int, int>();
+        foreach (var kv in _states)
+        {
+            int v;
+            lock (kv.Value.Lock) v = kv.Value.InFlight;
+            if (v > 0) snap[kv.Key] = v;
+        }
+        return snap;
+    }
+
+    public int TotalInFlight()
+    {
+        var total = 0;
+        foreach (var kv in _states)
+        {
+            lock (kv.Value.Lock) total += kv.Value.InFlight;
+        }
+        return total;
     }
 
     /// <summary>Comma-separated entries: plain IPs or IPv4 CIDR (a.b.c.d/n).</summary>

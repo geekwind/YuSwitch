@@ -30,11 +30,15 @@ public static class ResponsesEndpoints
     }
 
     private static async Task<IResult> HandleResponses(
-        HttpContext ctx, [FromBody] JsonElement body,
-        GatewayService gw, ConfigService config, CancellationToken ct)
+        HttpContext ctx, GatewayService gw, ConfigService config, BillingService billing, CancellationToken ct)
     {
+        var rawBody = await ReadBodyAsync(ctx.Request.Body, ct);
         ResponsesRequest req;
-        try { req = body.Deserialize<ResponsesRequest>(JsonOpts) ?? new(); }
+        try
+        {
+            using var doc = JsonDocument.Parse(rawBody);
+            req = doc.RootElement.Deserialize<ResponsesRequest>(JsonOpts) ?? new();
+        }
         catch (JsonException ex)
         {
             return Error(400, $"invalid request body: {ex.Message}", "invalid_request_error");
@@ -50,39 +54,61 @@ public static class ResponsesEndpoints
         if (!CheckModelPermission(ctx, config, req.Model))
             return Error(403, "model not allowed for this api key", "invalid_request_error");
 
+        var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
+        var key = ctx.Items["ApiKeyEntity"] as YuSwitch.Data.Entities.ApiKeyEntity;
+        var preflight = await billing.PreflightAsync(key, ct);
+        if (!preflight.Allowed)
+            return Error(402, preflight.Error ?? "insufficient balance", "insufficient_quota");
+
+        var idem = BillingService.CreateContext(ctx.Request, "POST /v1/responses", rawBody);
+        ctx.Response.Headers["X-Request-Id"] = idem.TraceRequestId;
+        var decision = await billing.BeginRequestAsync(
+            key, idem.BillingId, idem.IsClientIdempotencyKey, idem.RequestHash, idem.TraceRequestId, ct);
+        if (decision.Kind == "conflict")
+            return Error(409, decision.ErrorMessage ?? "idempotency conflict", "idempotency_conflict");
+        if (decision.Kind == "replay")
+            return new StatusTextResult(decision.ReplayBody!, decision.ReplayContentType ?? "application/json", decision.ReplayStatusCode ?? 200);
+
         ChatRequest chatReq;
         try { chatReq = ResponsesToChat(req); }
         catch (Exception ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return Error(400, $"invalid input: {ex.Message}", "invalid_request_error");
         }
         chatReq.SessionId = ctx.Request.Headers["X-Session-Id"].FirstOrDefault();
         chatReq.ExtraHeaders = ExtractForwardableHeaders(ctx.Request.Headers);
-        var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
-        var key = ctx.Items["ApiKeyEntity"] as YuSwitch.Data.Entities.ApiKeyEntity;
-        var billing = ctx.RequestServices.GetRequiredService<BillingService>();
-        var requestId = ctx.Request.Headers["X-Request-Id"].FirstOrDefault() ?? Guid.NewGuid().ToString("N");
+        chatReq.TraceRequestId = idem.TraceRequestId;
+        chatReq.BillingId = idem.BillingId;
+        chatReq.BillingRequestHash = idem.RequestHash;
+        chatReq.BillingUserId = key?.UserId;
+        chatReq.BillingApiKeyId = key?.Id;
+        chatReq.BillingGroupId = key?.GroupId;
 
         try
         {
             if (req.Stream == true)
-                return await StreamResponses(ctx, gw, chatReq, req, apiKeyName, key, billing, config, requestId, ct);
-            return await NonStreamResponses(gw, chatReq, req, apiKeyName, key, billing, config, requestId, ct);
+                return await StreamResponses(ctx, gw, chatReq, req, apiKeyName, key, billing, config, idem, ct);
+            return await NonStreamResponses(gw, chatReq, req, apiKeyName, key, billing, config, idem, ct);
         }
         catch (ModelNotFoundException ex) when (!ctx.Response.HasStarted)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return Error(404, ex.Message, "invalid_request_error");
         }
         catch (ServiceCapacityException ex) when (!ctx.Response.HasStarted)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return Error(503, ex.Message, "server_error");
         }
         catch (UpstreamException ex) when (!ctx.Response.HasStarted)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return UpstreamErrorPassthrough(ex);
         }
         catch (Exception ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             // Once the SSE stream has started a JSON result can't set the status
             // code any more — emit a best-effort SSE error event instead.
             if (ctx.Response.HasStarted)
@@ -96,12 +122,25 @@ public static class ResponsesEndpoints
 
     private static async Task<IResult> NonStreamResponses(
         GatewayService gw, ChatRequest chatReq, ResponsesRequest req,
-        string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
+        string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, BillingService.IdempotencyContext idem, CancellationToken ct)
     {
         var resp = await gw.ChatAsync(chatReq, apiKeyName, ct);
-        var charge = await billing.ChargeAsync(key, chatReq.ClientModel, resp.Usage, config, requestId, true, ct);
-        if (!charge.Charged && charge.Status == "insufficient_balance") return Error(402, "insufficient balance", "insufficient_quota");
-        return Results.Json(ChatToResponses(resp, req), JsonOpts);
+        var payload = ChatToResponses(resp, req);
+        var responseJson = JsonSerializer.Serialize(payload, JsonOpts);
+        if (key?.UserId is not null)
+        {
+            var msg = resp.Choices.FirstOrDefault()?.Message;
+            var billUsage = resp.Usage ?? BillingService.EstimateChatUsage(chatReq, msg?.Content, msg?.ReasoningContent);
+            var charge = await billing.ChargeAsync(
+                key, chatReq.ClientModel, billUsage, config,
+                idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
+                responseJson, "application/json", 200, chatReq.LastUsageLog, CancellationToken.None);
+            if (!charge.Charged && charge.Status == "conflict")
+                return Error(409, "idempotency key already used with different request content", "idempotency_conflict");
+            if (!charge.Charged && charge.Status == "insufficient_balance")
+                return Error(402, "insufficient balance", "insufficient_quota");
+        }
+        return new StatusTextResult(responseJson, "application/json", 200);
     }
 
     // --- Responses -> Chat conversion ---
@@ -449,21 +488,24 @@ public static class ResponsesEndpoints
     /// </summary>
     private static async Task<IResult> StreamResponses(
         HttpContext ctx, GatewayService gw, ChatRequest chatReq,
-        ResponsesRequest req, string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
+        ResponsesRequest req, string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, BillingService.IdempotencyContext idem, CancellationToken ct)
     {
         await using var upstream = gw.StreamAsync(chatReq, apiKeyName, ct).GetAsyncEnumerator(ct);
         StreamChunk firstChunk;
         try
         {
             if (!await upstream.MoveNextAsync())
+            {
+                await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
                 return Error(502, "upstream returned an empty stream", "upstream_error");
+            }
             firstChunk = upstream.Current;
         }
-        catch (ModelNotFoundException ex) { return Error(404, ex.Message, "invalid_request_error"); }
-        catch (ServiceCapacityException ex) { return Error(503, ex.Message, "server_error"); }
-        catch (UpstreamException ex) { return UpstreamErrorPassthrough(ex); }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Results.Empty; }
-        catch (Exception ex) { return Error(500, ex.Message, "server_error"); }
+        catch (ModelNotFoundException ex) { await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None); return Error(404, ex.Message, "invalid_request_error"); }
+        catch (ServiceCapacityException ex) { await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None); return Error(503, ex.Message, "server_error"); }
+        catch (UpstreamException ex) { await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None); return UpstreamErrorPassthrough(ex); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None); return Results.Empty; }
+        catch (Exception ex) { await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None); return Error(500, ex.Message, "server_error"); }
 
         await SseWriter.StartSseAsync(ctx.Response);
 
@@ -631,13 +673,20 @@ public static class ResponsesEndpoints
                 type = "response.completed", sequence_number = seq++,
                 response = BuildResponseObject(responseId, createdAt, "completed", req, completedItems, UsageObject(usage)),
             });
-            if (key?.UserId is not null && usage is not null && usage.TotalTokens > 0)
-                await billing.ChargeAsync(key, chatReq.ClientModel, usage, config, requestId, true, ct);
+            if (key?.UserId is not null)
+            {
+                var billUsage = usage ?? BillingService.EstimateChatUsage(chatReq, textBuf.ToString(), rsBuf.ToString());
+                await billing.ChargeAsync(
+                    key, chatReq.ClientModel, billUsage, config,
+                    idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
+                    telemetry: chatReq.LastUsageLog, ct: CancellationToken.None);
+            }
             await ctx.Response.Body.FlushAsync(ct);
             return Results.Empty;
         }
         catch (UpstreamException ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             // Upstream failed mid-stream → still terminate with response.failed
             // (established ordering), but carry the real provider error envelope
             // verbatim as the response.error when it parses as JSON.
@@ -662,11 +711,13 @@ public static class ResponsesEndpoints
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             // Client disconnected — nobody is listening; write nothing.
             return Results.Empty;
         }
         catch (Exception ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             // Stream already started → embed the error in a failed Response.
             var failed = BuildResponseObject(responseId, createdAt, "failed", req, completedItems, null,
                 error: new { code = "server_error", message = ex.Message });
@@ -742,6 +793,13 @@ public static class ResponsesEndpoints
         if (JsonBody(ex.UpstreamBody, out var json))
             return new StatusTextResult(json, "application/json", (int)ex.StatusCode);
         return Error((int)ex.StatusCode, ex.Message, "upstream_error");
+    }
+
+    private static async Task<byte[]> ReadBodyAsync(Stream body, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        await body.CopyToAsync(ms, ct);
+        return ms.ToArray();
     }
 
     private static bool JsonBody(string body, out string json)

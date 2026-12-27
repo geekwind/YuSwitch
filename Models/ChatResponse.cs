@@ -90,6 +90,24 @@ public class Usage : IJsonOnDeserialized
     public int CacheCreationInputTokens { get; set; }
     public int CacheReadInputTokens { get; set; }
 
+    /// <summary>True when PromptTokens already includes CacheReadInputTokens (e.g. OpenAI / DeepSeek),
+    /// so billing avoids charging cached tokens at both input and cache-read rates.</summary>
+    [JsonIgnore]
+    public bool PromptTokensIncludeCached { get; set; }
+
+    /// <summary>True when CompletionTokens already includes ReasoningTokens (e.g. OpenAI / DeepSeek),
+    /// so billing can price reasoning tokens separately without double-charging.</summary>
+    [JsonIgnore]
+    public bool CompletionTokensIncludeReasoning { get; set; }
+
+    /// <summary>Non-token billing units for image generation (images), TTS (characters), and STT (seconds).</summary>
+    [JsonIgnore]
+    public int ImageCount { get; set; }
+    [JsonIgnore]
+    public int CharCount { get; set; }
+    [JsonIgnore]
+    public decimal AudioSeconds { get; set; }
+
     // Overflow for unmapped usage keys: OpenAI nests these under
     // prompt_tokens_details / completion_tokens_details, and DeepSeek sends
     // top-level prompt_cache_hit_tokens. The snake_case naming policy does NOT
@@ -103,19 +121,28 @@ public class Usage : IJsonOnDeserialized
     {
         if (Extra is null) return;
 
-        // OpenAI: prompt_tokens_details.cached_tokens → cache read.
+        // OpenAI: prompt_tokens_details.cached_tokens → cache read (included in prompt_tokens).
         if (Extra.TryGetValue("prompt_tokens_details", out var ptd)
             && ptd.TryGetProperty("cached_tokens", out var cached))
+        {
             CacheReadInputTokens = Math.Max(CacheReadInputTokens, cached.GetInt32());
+            PromptTokensIncludeCached = true;
+        }
 
-        // OpenAI / DeepSeek: completion_tokens_details.reasoning_tokens → reasoning.
+        // OpenAI / DeepSeek: completion_tokens_details.reasoning_tokens → reasoning (included in completion_tokens).
         if (Extra.TryGetValue("completion_tokens_details", out var ctd)
             && ctd.TryGetProperty("reasoning_tokens", out var rt))
+        {
             ReasoningTokens = Math.Max(ReasoningTokens, rt.GetInt32());
+            CompletionTokensIncludeReasoning = true;
+        }
 
-        // DeepSeek: top-level prompt_cache_hit_tokens → cache read.
+        // DeepSeek: top-level prompt_cache_hit_tokens → cache read (included in prompt_tokens).
         if (Extra.TryGetValue("prompt_cache_hit_tokens", out var pch))
+        {
             CacheReadInputTokens = Math.Max(CacheReadInputTokens, pch.GetInt32());
+            PromptTokensIncludeCached = true;
+        }
 
         // cache_creation_input_tokens is Anthropic-only; OpenAI/DeepSeek never
         // send it, so it stays 0 for them — expected.

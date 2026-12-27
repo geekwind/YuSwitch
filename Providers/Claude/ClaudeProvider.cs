@@ -305,7 +305,12 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
                         {
                             Id = chunkId, Created = created, Model = model,
                             Choices = new List<StreamChoice> { new() { Index = 0, Delta = new() { Role = "assistant" } } },
-                            Usage = new Usage { PromptTokens = prompt },
+                            Usage = new Usage
+                            {
+                                PromptTokens = prompt,
+                                CacheCreationInputTokens = cacheCreationInputTokens,
+                                CacheReadInputTokens = cacheReadInputTokens,
+                            },
                         };
                     }
                     break;
@@ -635,6 +640,7 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
             {
                 PromptTokens = ar.Usage?.InputTokens ?? 0,
                 CompletionTokens = ar.Usage?.OutputTokens ?? 0,
+                TotalTokens = (ar.Usage?.InputTokens ?? 0) + (ar.Usage?.OutputTokens ?? 0),
                 CacheCreationInputTokens = ar.Usage?.CacheCreationInputTokens ?? 0,
                 CacheReadInputTokens = ar.Usage?.CacheReadInputTokens ?? 0,
             },

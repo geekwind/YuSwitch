@@ -4,8 +4,8 @@
 
 <div class="eg-filterbar">
     <div class="eg-filter">
-        <label>时间范围</label>
-        <select class="form-select form-select-sm" value="@Hours" @onchange="OnHours">
+        <label for="usage-hours">时间范围</label>
+        <select id="usage-hours" class="form-select form-select-sm" value="@Hours" @onchange="OnHours">
             <option value="1">最近 1 小时</option>
             <option value="6">最近 6 小时</option>
             <option value="24">最近 24 小时</option>
@@ -14,22 +14,22 @@
         </select>
     </div>
     <div class="eg-filter">
-        <label>模型</label>
-        <select class="form-select form-select-sm" value="@Model" @onchange="e => Set(ref model, e)">
+        <label for="usage-model">模型</label>
+        <select id="usage-model" class="form-select form-select-sm" value="@Model" @onchange="e => Set(ref model, e)">
             <option value="">全部模型</option>
             @foreach (var m in opts?.Models ?? new()) { <option value="@m">@m</option> }
         </select>
     </div>
     <div class="eg-filter">
-        <label>服务</label>
-        <select class="form-select form-select-sm" value="@Service" @onchange="e => Set(ref service, e)">
+        <label for="usage-service">服务</label>
+        <select id="usage-service" class="form-select form-select-sm" value="@Service" @onchange="e => Set(ref service, e)">
             <option value="">全部服务</option>
             @foreach (var s in opts?.Services ?? new()) { <option value="@s">@s</option> }
         </select>
     </div>
     <div class="eg-filter">
-        <label>Provider</label>
-        <select class="form-select form-select-sm" value="@Provider" @onchange="e => Set(ref provider, e)">
+        <label for="usage-provider">Provider</label>
+        <select id="usage-provider" class="form-select form-select-sm" value="@Provider" @onchange="e => Set(ref provider, e)">
             <option value="">全部 Provider</option>
             @foreach (var p in opts?.Providers ?? new()) { <option value="@p">@p</option> }
         </select>
@@ -37,16 +37,16 @@
     @if (ShowKeyword)
     {
         <div class="eg-filter eg-filter-grow">
-            <label>关键字</label>
-            <input class="form-control form-control-sm" placeholder="搜索模型 / 内容…"
+            <label for="usage-keyword">关键字</label>
+            <input id="usage-keyword" class="form-control form-control-sm" placeholder="搜索模型 / 内容…"
                    value="@Keyword" @oninput="e => Set(ref keyword, e)" />
         </div>
     }
     @if (ShowStatus)
     {
         <div class="eg-filter">
-            <label>状态</label>
-            <select class="form-select form-select-sm" value="@Status" @onchange="e => Set(ref status, e)">
+            <label for="usage-status">状态</label>
+            <select id="usage-status" class="form-select form-select-sm" value="@Status" @onchange="e => Set(ref status, e)">
                 <option value="">全部</option>
                 <option value="success">成功</option>
                 <option value="failed">失败</option>
@@ -54,8 +54,8 @@
         </div>
     }
     <div class="eg-filter eg-filter-actions">
-        <button class="btn btn-sm btn-primary" @onclick="Apply">查询</button>
-        <button class="btn btn-sm btn-outline-secondary" @onclick="Reset">重置</button>
+        <button type="button" class="btn btn-sm btn-primary" @onclick="Apply">查询</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Reset">重置</button>
     </div>
 </div>
 

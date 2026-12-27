@@ -60,6 +60,9 @@ public class AppSettingsService
     // UsageService background cleanup deletes anything older.
     public const string KeyUsageLogRetentionDays = "usage_log_retention_days";
 
+    /// <summary>USD -> CNY exchange rate used when converting USD-priced models/catalog entries into CNY billing.</summary>
+    public const string KeyUsdToCnyRate = "usd_to_cny_rate";
+
     // Gateway-side web search. Global Tavily API key used when a service's
     // WebSearchConfig.ApiKey is empty.
     public const string KeyWebSearchTavilyKey = "web_search_tavily_key";
@@ -153,6 +156,8 @@ public class AppSettingsService
     /// <summary>How many days of usage logs to retain (1..365). Rows older than
     /// this are deleted by the UsageService hourly cleanup.</summary>
     public int UsageLogRetentionDays => GetI(KeyUsageLogRetentionDays, 30, 1, 365);
+
+    public decimal UsdToCnyRate => (decimal)GetD(KeyUsdToCnyRate, (double)BillingPrecision.DefaultUsdToCnyRate, 0.01, 1000.0);
 
     /// <summary>Global Tavily API key for gateway-side web search. Empty = the
     /// gateway still strips web_search tools but performs no search.</summary>

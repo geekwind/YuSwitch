@@ -122,11 +122,75 @@ public class GatewayService
 
     private LbConfig ReadLbConfig() => ReadLbConfigStatic(_settings);
 
+    /// <summary>Checks model routing + optional free upstream /models probe without burning chat tokens.</summary>
+    public async Task<(bool ModelAvailable, bool UpstreamReady, int CandidateServices, string? Error)> ProbeModelConnectivityAsync(
+        string? model, bool activeProbe, CancellationToken ct)
+    {
+        var lb = ReadLbConfig();
+        List<(ServiceEntity Service, ModelEntity Model)> candidates;
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            var enabledModels = _config.GetEnabledModelNames();
+            if (enabledModels.Count == 0)
+            {
+                var enabledSvcs = _config.Snapshot.Services.Count(s => s.Enabled);
+                return (enabledSvcs > 0, enabledSvcs > 0, enabledSvcs, enabledSvcs > 0 ? null : "暂无已启用的上游服务");
+            }
+            candidates = _config.FindServicesForModel(enabledModels[0]);
+        }
+        else
+        {
+            candidates = _config.FindServicesForModel(model.Trim());
+            if (candidates.Count == 0)
+                return (false, false, 0, $"未找到可用模型 '{model.Trim()}'");
+        }
+
+        if (!activeProbe)
+        {
+            var openAny = candidates.Any(c => _states.Get(c.Service.Id).IsAvailable(lb));
+            return (true, openAny, candidates.Count, openAny ? null : "上游服务熔断冷却或并发已满");
+        }
+
+        string? lastErr = null;
+        foreach (var (svc, _) in candidates)
+        {
+            if (!_states.Get(svc.Id).IsAvailable(lb))
+            {
+                lastErr = $"服务 {svc.Name} 处于熔断冷却中";
+                continue;
+            }
+            try
+            {
+                var provider = _registry.Create(svc);
+                if (provider is IModelListable listable)
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    cts.CancelAfter(TimeSpan.FromSeconds(6));
+                    await listable.ListModelsAsync(cts.Token);
+                }
+                return (true, true, candidates.Count, null);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                lastErr = $"上游 {svc.Name} 连通探测超时 (6s)";
+            }
+            catch (Exception ex)
+            {
+                lastErr = $"上游 {svc.Name} 探测失败: {ex.Message}";
+            }
+        }
+        return (true, false, candidates.Count, lastErr ?? "上游服务暂不可用");
+    }
+
+    private static bool HasVisionContent(ChatRequest req) =>
+        req.Messages.Any(m => m.Parts?.Any(p => p.Type is "image_url" or "image") == true);
+
     public async Task<ChatResponse> ChatAsync(ChatRequest req, string apiKeyName, CancellationToken ct)
     {
-        var candidates = ResolveCandidates(req.Model, req.SessionId);
+        var requireVision = HasVisionContent(req);
+        var candidates = ResolveCandidates(req.Model, req.SessionId, req.BillingGroupId, req.BillingUserId, requireVision);
         if (candidates.Count == 0)
-            throw new ModelNotFoundException(req.Model);
+            throw new ModelNotFoundException(requireVision ? $"{req.Model} (image input requires a model flagged 支持Vision)" : req.Model);
 
         // Gateway-side web search: enrich exactly once, based on the first
         // (preferred) candidate's service config. Failover candidates reuse the
@@ -188,8 +252,16 @@ public class GatewayService
                 st.ObserveSample(ElapsedMs(sw), ReadLbConfig());
                 st.OnSuccess();
                 _lastPicked[$"{stickyModel}|{svc.Priority}"] = svc.Id;   // sticky anchor
-                _usage.Record(BuildLog(svc, model, req, apiKeyName, resp.Usage, sw, true, 200, null,
-                    responsePreview: preview));
+                var logEntry = BuildLog(svc, model, req, apiKeyName, resp.Usage, sw, true, 200, null,
+                    responsePreview: preview);
+                if (req.BillingUserId is not null)
+                {
+                    req.LastUsageLog = logEntry;
+                }
+                else
+                {
+                    _usage.Record(logEntry);
+                }
                 // Notify service state change (breaker closed)
                 _notifications?.Broadcast("service-state", new() { Service = svc.Name });
                 RecordTrace(req.ClientModel.Length > 0 ? req.ClientModel : req.Model, req.SessionId, svc.Name, svc.Priority, svc.Weight, true);
@@ -292,9 +364,10 @@ public class GatewayService
     public async IAsyncEnumerable<StreamChunk> StreamAsync(
         ChatRequest req, string apiKeyName, [EnumeratorCancellation] CancellationToken ct)
     {
-        var candidates = ResolveCandidates(req.Model, req.SessionId);
+        var requireVision = HasVisionContent(req);
+        var candidates = ResolveCandidates(req.Model, req.SessionId, req.BillingGroupId, req.BillingUserId, requireVision);
         if (candidates.Count == 0)
-            throw new ModelNotFoundException(req.Model);
+            throw new ModelNotFoundException(requireVision ? $"{req.Model} (image input requires a model flagged 支持Vision)" : req.Model);
 
         // Gateway-side web search, once per request (simulate falls back to
         // inject inside EnrichAsync, so streaming never does two rounds).
@@ -484,8 +557,16 @@ public class GatewayService
         var finalPreview = respPreview.Length > 0
             ? respPreview.ToString()
             : reasoningPreview.Length > 0 ? "[思考] " + reasoningPreview : "";
-        _usage.Record(BuildLog(activeSvc, activeModel!, req, apiKeyName, usage, sw, true, 200, null,
-            ttftMs: ttft, responsePreview: finalPreview));
+        var streamLog = BuildLog(activeSvc, activeModel!, req, apiKeyName, usage, sw, true, 200, null,
+            ttftMs: ttft, responsePreview: finalPreview);
+        if (req.BillingUserId is not null)
+        {
+            req.LastUsageLog = streamLog;
+        }
+        else
+        {
+            _usage.Record(streamLog);
+        }
     }
 
     private static void AccumulatePreview(System.Text.StringBuilder content,
@@ -521,15 +602,39 @@ public class GatewayService
     ///    a stable hash (sticky session affinity) and bypasses scoring.
     ///    Remaining candidates in the tier keep weight-desc order as failover.
     /// </summary>
-    private List<(ServiceEntity Service, ModelEntity Model)> ResolveCandidates(string model, string? sessionId)
+    private List<(ServiceEntity Service, ModelEntity Model)> ResolveCandidates(
+        string model, string? sessionId, int? groupId = null, int? userId = null, bool requireVision = false)
     {
+        List<(ServiceEntity Service, ModelEntity Model)> ordered;
         if (model.Equals("random", StringComparison.OrdinalIgnoreCase))
         {
             var all = _config.GetEnabledModelNames();
-            return _config.FindServicesForModel(all.Count > 0 ? all[0] : "random");
+            ordered = _config.FindServicesForModel(all.Count > 0 ? all[0] : "random");
+        }
+        else
+        {
+            ordered = _config.FindServicesForModel(model);
         }
 
-        var ordered = _config.FindServicesForModel(model);
+        if (requireVision)
+            ordered = ordered.Where(c => c.Model.SupportsVision).ToList();
+
+        if (ordered.Count > 0 && _config.FindGroup(groupId) is { } group)
+        {
+            var allowedSvcs = group.GetAllowedServiceIds();
+            if (allowedSvcs.Count > 0)
+                ordered = ordered.Where(c => allowedSvcs.Contains(c.Service.Id)).ToList();
+
+            if (group.ProfitControlEnabled && ordered.Count > 0)
+            {
+                var (_, _, downstreamRate) = _config.ResolveRateMultiplier(userId, group, DateTime.Now);
+                var maxUpstreamMult = downstreamRate * (1.0m - group.ProfitMinMargin - group.ProfitSafetyBuffer);
+                ordered = ordered.Where(c => c.Service.CostMultiplier <= maxUpstreamMult).ToList();
+                if (ordered.Count == 0)
+                    throw new ServiceCapacityException(model);
+            }
+        }
+
         if (ordered.Count <= 1)
             return ordered;
 
@@ -644,7 +749,7 @@ public class GatewayService
     /// SupportsEmbeddings and providers implementing IEmbeddingProvider.</summary>
     public async Task<EmbeddingResponse> EmbedAsync(EmbeddingRequest req, string clientModel, string apiKeyName, CancellationToken ct)
     {
-        var candidates = ResolveCandidates(clientModel, sessionId: null)
+        var candidates = ResolveCandidates(clientModel, sessionId: null, req.BillingGroupId, req.BillingUserId)
             .Where(c => c.Model.SupportsEmbeddings)
             .ToList();
         if (candidates.Count == 0)
@@ -682,8 +787,13 @@ public class GatewayService
                 st.ObserveSample(ElapsedMs(sw), ReadLbConfig());
                 st.OnSuccess();
                 resp.Model = clientModel;
-                _usage.Record(new UsageLogEntity
+                var embLog = new UsageLogEntity
                 {
+                    UserId = req.BillingUserId,
+                    ApiKeyId = req.BillingApiKeyId,
+                    RequestId = req.TraceRequestId,
+                    IdempotencyKey = req.BillingId,
+                    RequestHash = req.BillingRequestHash,
                     Model = clientModel,
                     UpstreamModel = req.Model,
                     ProviderType = svc.ProviderType,
@@ -694,9 +804,21 @@ public class GatewayService
                     LatencyMs = ElapsedMs(sw),
                     Success = true,
                     StatusCode = "200",
-                    PromptPreview = Trunc($"[embeddings ×{req.Input.Count}] {req.Input.FirstOrDefault() ?? ""}", 256),
+                    PromptPreview = Trunc(
+                        req.TokenInputCount > 0
+                            ? $"[embeddings ×{req.TokenInputCount} token-inputs]"
+                            : $"[embeddings ×{req.Input.Count}] {req.Input.FirstOrDefault() ?? ""}",
+                        256),
                     ResponsePreview = $"[{resp.Data.Count} vectors]",
-                });
+                };
+                if (req.BillingUserId is not null)
+                {
+                    req.LastUsageLog = embLog;
+                }
+                else
+                {
+                    _usage.Record(embLog);
+                }
                 _notifications?.Broadcast("service-state", new() { Service = svc.Name });
                 return resp;
             }
@@ -711,6 +833,11 @@ public class GatewayService
                 _log.LogWarning(ex, "embeddings provider {Type} failed for {Model} ({Kind})", svc.ProviderType, req.Model, kind);
                 _usage.Record(new UsageLogEntity
                 {
+                    UserId = req.BillingUserId,
+                    ApiKeyId = req.BillingApiKeyId,
+                    RequestId = req.TraceRequestId,
+                    IdempotencyKey = req.BillingId,
+                    RequestHash = req.BillingRequestHash,
                     Model = clientModel,
                     UpstreamModel = req.Model,
                     ProviderType = svc.ProviderType,
@@ -733,6 +860,159 @@ public class GatewayService
         throw lastErr ?? (capacitySkipped > 0
             ? new ServiceCapacityException(clientModel)
             : new ModelNotFoundException(clientModel));
+    }
+
+    public Task<RerankGatewayResult> RerankAsync(byte[] rawBody, GatewayMediaContext ctx, string apiKeyName, CancellationToken ct) =>
+        ExecuteMediaAsync<IRerankProvider, RerankGatewayResult>(
+            ctx, apiKeyName, m => m.SupportsRerank,
+            async (prov, upModel, token) =>
+            {
+                var (body, pt, tt) = await prov.RerankAsync(rawBody, ctx.ClientModel, upModel, ctx.ExtraHeaders, token);
+                return (new RerankGatewayResult(body, pt, tt), pt, 0, Math.Max(tt, pt), $"[{body.Length}B rerank]");
+            }, ct);
+
+    public Task<ImageGatewayResult> GenerateImageAsync(byte[] rawBody, GatewayMediaContext ctx, string apiKeyName, CancellationToken ct) =>
+        ExecuteMediaAsync<IImageProvider, ImageGatewayResult>(
+            ctx, apiKeyName, m => m.SupportsImageGen,
+            async (prov, upModel, token) =>
+            {
+                var (body, usage, count) = await prov.GenerateImageAsync(rawBody, ctx.ClientModel, upModel, ctx.ExtraHeaders, token);
+                return (new ImageGatewayResult(body, usage, count), usage?.PromptTokens ?? 0, usage?.CompletionTokens ?? 0, usage?.TotalTokens ?? 0, $"[{count} image(s)]");
+            }, ct);
+
+    public Task<ImageGatewayResult> MultipartImageAsync(string subPath, MultipartRelayPayload form, GatewayMediaContext ctx, string apiKeyName, CancellationToken ct) =>
+        ExecuteMediaAsync<IImageProvider, ImageGatewayResult>(
+            ctx, apiKeyName, m => m.SupportsImageGen,
+            async (prov, upModel, token) =>
+            {
+                var (body, usage, count) = await prov.MultipartImageAsync(subPath, form, upModel, ctx.ExtraHeaders, token);
+                return (new ImageGatewayResult(body, usage, count), usage?.PromptTokens ?? 0, usage?.CompletionTokens ?? 0, usage?.TotalTokens ?? 0, $"[{count} image(s)]");
+            }, ct);
+
+    public Task<AudioSpeechResult> SpeechAsync(byte[] rawBody, GatewayMediaContext ctx, string apiKeyName, CancellationToken ct) =>
+        ExecuteMediaAsync<IAudioProvider, AudioSpeechResult>(
+            ctx, apiKeyName, m => m.SupportsAudio,
+            async (prov, upModel, token) =>
+            {
+                var (bytes, contentType, usage) = await prov.SpeechAsync(rawBody, ctx.ClientModel, upModel, ctx.ExtraHeaders, token);
+                return (new AudioSpeechResult(bytes, contentType, usage), usage?.PromptTokens ?? 0, usage?.CompletionTokens ?? 0, usage?.TotalTokens ?? 0, $"[audio {bytes.Length}B]");
+            }, ct);
+
+    public Task<AudioTranscribeResult> TranscribeOrTranslateAsync(string subPath, MultipartRelayPayload form, GatewayMediaContext ctx, string apiKeyName, CancellationToken ct) =>
+        ExecuteMediaAsync<IAudioProvider, AudioTranscribeResult>(
+            ctx, apiKeyName, m => m.SupportsAudio,
+            async (prov, upModel, token) =>
+            {
+                var (body, contentType, duration, usage) = await prov.TranscribeOrTranslateAsync(subPath, form, upModel, ctx.ExtraHeaders, token);
+                return (new AudioTranscribeResult(body, contentType, duration, usage), usage?.PromptTokens ?? 0, usage?.CompletionTokens ?? 0, usage?.TotalTokens ?? 0, $"[{body.Length}B transcript]");
+            }, ct);
+
+    private async Task<TResult> ExecuteMediaAsync<TProvider, TResult>(
+        GatewayMediaContext ctx,
+        string apiKeyName,
+        Func<ModelEntity, bool> modelPredicate,
+        Func<TProvider, string, CancellationToken, Task<(TResult Result, int PromptTokens, int CompletionTokens, int TotalTokens, string RespPreview)>> invoke,
+        CancellationToken ct) where TProvider : class, IProvider
+    {
+        var candidates = ResolveCandidates(ctx.ClientModel, sessionId: null, ctx.BillingGroupId, ctx.BillingUserId)
+            .Where(c => modelPredicate(c.Model))
+            .ToList();
+        if (candidates.Count == 0)
+            throw new ModelNotFoundException(ctx.ClientModel);
+
+        Exception? lastErr = null;
+        var capacitySkipped = 0;
+        foreach (var (svc, model) in candidates)
+        {
+            var st = _states.Get(svc.Id);
+            var lim = svc.GetLimit();
+            if (!st.TryEnter(lim, out var lease)) { capacitySkipped++; continue; }
+
+            var provider = _registry.Create(svc);
+            if (provider is not TProvider typedProvider)
+            {
+                lease!.Dispose();
+                continue;
+            }
+
+            var upModel = model.ResolveUpstreamModel();
+            var redirects = svc.GetModelRedirects();
+            var maps = svc.GetModelMap();
+            if (redirects.TryGetValue(upModel, out var r)) upModel = r;
+            if (maps.TryGetValue(upModel, out var m2)) upModel = m2;
+
+            var sw = StopwatchStart();
+            var effTimeoutS = lim.TimeoutSeconds > 0 ? lim.TimeoutSeconds : _settings.RequestTimeoutDefaultS;
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(effTimeoutS));
+            try
+            {
+                var (res, pt, comp, tt, respPreview) = await invoke(typedProvider, upModel, timeoutCts.Token);
+                st.ObserveSample(ElapsedMs(sw), ReadLbConfig());
+                st.OnSuccess();
+                var log = new UsageLogEntity
+                {
+                    UserId = ctx.BillingUserId,
+                    ApiKeyId = ctx.BillingApiKeyId,
+                    RequestId = ctx.TraceRequestId,
+                    IdempotencyKey = ctx.BillingId,
+                    RequestHash = ctx.BillingRequestHash,
+                    Model = ctx.ClientModel,
+                    UpstreamModel = upModel,
+                    ProviderType = svc.ProviderType,
+                    ServiceName = svc.Name,
+                    ApiKeyName = apiKeyName,
+                    PromptTokens = pt,
+                    CompletionTokens = comp,
+                    TotalTokens = tt > 0 ? tt : pt + comp,
+                    LatencyMs = ElapsedMs(sw),
+                    Success = true,
+                    StatusCode = "200",
+                    PromptPreview = Trunc(ctx.PromptPreview, 256),
+                    ResponsePreview = respPreview,
+                };
+                if (ctx.BillingUserId is not null) ctx.LastUsageLog = log;
+                else _usage.Record(log);
+                _notifications?.Broadcast("service-state", new() { Service = svc.Name });
+                return res;
+            }
+            catch (Exception ex)
+            {
+                if (ex is OperationCanceledException && ct.IsCancellationRequested)
+                    throw;
+                lastErr = ex;
+                var kind = Classify(ex);
+                ApplyToBreaker(st, kind, ReadLbConfig());
+                _log.LogWarning(ex, "media provider {Type} failed for {Model} ({Kind})", svc.ProviderType, upModel, kind);
+                _usage.Record(new UsageLogEntity
+                {
+                    UserId = ctx.BillingUserId,
+                    ApiKeyId = ctx.BillingApiKeyId,
+                    RequestId = ctx.TraceRequestId,
+                    IdempotencyKey = ctx.BillingId,
+                    RequestHash = ctx.BillingRequestHash,
+                    Model = ctx.ClientModel,
+                    UpstreamModel = upModel,
+                    ProviderType = svc.ProviderType,
+                    ServiceName = svc.Name,
+                    ApiKeyName = apiKeyName,
+                    LatencyMs = ElapsedMs(sw),
+                    Success = false,
+                    StatusCode = (ex is UpstreamException ue ? (int)ue.StatusCode : 500).ToString(),
+                    Error = ex.Message[..Math.Min(ex.Message.Length, 1000)],
+                    PromptPreview = Trunc(ctx.PromptPreview, 256),
+                });
+                if (kind == FailureKind.CallerError)
+                    throw;
+            }
+            finally
+            {
+                lease!.Dispose();
+            }
+        }
+        throw lastErr ?? (capacitySkipped > 0
+            ? new ServiceCapacityException(ctx.ClientModel)
+            : new ModelNotFoundException(ctx.ClientModel));
     }
 
     /// <summary>How a provider failure should be treated by the breaker AND the
@@ -811,6 +1091,11 @@ public class GatewayService
         bool success, int status, string? error, long ttftMs = 0,
         string? responsePreview = null) => new()
     {
+        UserId = req.BillingUserId,
+        ApiKeyId = req.BillingApiKeyId,
+        RequestId = req.TraceRequestId,
+        IdempotencyKey = req.BillingId,
+        RequestHash = req.BillingRequestHash,
         Model = req.ClientModel.Length > 0 ? req.ClientModel : req.Model,
         UpstreamModel = req.Model,
         ProviderType = svc.ProviderType,

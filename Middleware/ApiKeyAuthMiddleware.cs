@@ -80,8 +80,31 @@ public class ApiKeyAuthMiddleware
         ctx.Items["ApiKey"] = apiKey;
         ctx.Items["ApiKeyEntity"] = key;
         ctx.Items["ApiKeyName"] = key?.Name ?? "open";
-        await _next(ctx);
+
+        IDisposable? inFlightLease = null;
+        if (key is not null && IsInferenceConcurrencyTracked(ctx.Request.Method, path))
+        {
+            if (!_limiter.TryAcquireInFlight(key, out inFlightLease))
+            {
+                _log.LogWarning("api key '{Key}' concurrency cap exceeded ({Max})", key.Name, key.MaxConcurrency);
+                await WriteError(ctx, path, 429, "rate_limit_error",
+                    $"api key concurrency limit exceeded (max {key.MaxConcurrency})");
+                return;
+            }
+        }
+
+        try
+        {
+            await _next(ctx);
+        }
+        finally
+        {
+            inFlightLease?.Dispose();
+        }
     }
+
+    private static bool IsInferenceConcurrencyTracked(string method, string path) =>
+        HttpMethods.IsPost(method) && !path.EndsWith("/count_tokens", StringComparison.OrdinalIgnoreCase);
 
     private static async Task WriteError(HttpContext ctx, string path, int status, string type, string message)
     {
@@ -100,7 +123,9 @@ public class ApiKeyAuthMiddleware
 
     private static bool IsGatewayPath(string path) =>
         path.StartsWith("/v1/", StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith("/v2/", StringComparison.OrdinalIgnoreCase) ||
         path.StartsWith("/v1beta/", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/rerank", StringComparison.OrdinalIgnoreCase) ||
         path.Equals("/chat/completions", StringComparison.OrdinalIgnoreCase) ||
         path.Equals("/messages", StringComparison.OrdinalIgnoreCase) ||
         path.Equals("/responses", StringComparison.OrdinalIgnoreCase);

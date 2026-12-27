@@ -73,8 +73,9 @@ window.egGetTheme = function () {
 };
 
 window.egSetTheme = function (theme) {
-    try { localStorage.setItem('eg-theme', theme); } catch (e) { /* private mode */ }
-    document.documentElement.setAttribute('data-theme', theme);
+    const next = theme === 'light' ? 'light' : 'dark';
+    try { localStorage.setItem('eg-theme', next); } catch (e) { /* private mode */ }
+    document.documentElement.setAttribute('data-theme', next);
 };
 
 // --- Sidebar rail (expanded 218px / collapsed 64px), persisted. Pure
@@ -98,14 +99,16 @@ window.egIsNearTop = function (px) {
 };
 
 window.egScrollToTop = function () {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
 };
 
 // Apply the stored theme immediately on script load — before Blazor boots —
 // so there is no flash of the wrong theme on refresh.
 (function () {
     try {
-        const t = localStorage.getItem('eg-theme') || 'dark';
+        const storedTheme = localStorage.getItem('eg-theme');
+        const t = storedTheme === 'light' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', t);
         if (localStorage.getItem('eg-rail') === 'collapsed')
             document.documentElement.setAttribute('data-rail', 'collapsed');

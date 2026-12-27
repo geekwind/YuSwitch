@@ -8,7 +8,7 @@
 
 <PageTitle>@Settings.AppName · 仪表盘</PageTitle>
 
-<div class="eg-pagehead">
+<div class="eg-pagehead dashboard-pagehead">
     <div>
         <h1 class="eg-title">仪表盘</h1>
         <p class="eg-sub">网关使用情况与消耗概览</p>
@@ -29,11 +29,11 @@
 
 @if (loading)
 {
-    <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+    <div class="eg-state eg-state-loading" role="status" aria-live="polite"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span>正在加载仪表盘数据…</span></div>
 }
 else if (loadError)
 {
-    <div class="alert alert-danger d-flex justify-content-between align-items-center">
+    <div class="alert alert-danger eg-alert d-flex justify-content-between align-items-center" role="alert">
         <span>数据加载失败，请检查服务状态后重试。</span>
         <button class="btn btn-sm btn-outline-danger" @onclick="LoadAsync">重试</button>
     </div>
@@ -41,7 +41,7 @@ else if (loadError)
 else if (stats is not null)
 {
     <!-- 核心指标条（紧凑单行，替代旧 Hero + 迷你卡片瀑布） -->
-    <div class="eg-statbar">
+    <section class="eg-statbar" aria-label="核心指标">
         <div class="eg-statcell">
             <div class="eg-statcell-label">总消耗 Tokens</div>
             <div class="eg-statcell-value">@UiFormat.Tokens(stats.TotalTokens)</div>
@@ -73,7 +73,7 @@ else if (stats is not null)
             <div class="eg-statcell-value">@CacheHitRate</div>
             <div class="eg-statcell-sub">命中 @UiFormat.N(stats.CacheHitCount) · 读取 @UiFormat.Tokens(stats.CacheReadTokens)</div>
         </div>
-    </div>
+    </section>
 
     <!-- 使用趋势（平滑面积图） -->
     <div class="card mb-3">
@@ -88,11 +88,13 @@ else if (stats is not null)
         <div class="card-body">
             @if (hourly is null || hourly.All(h => h.Success + h.Failed == 0 && h.TotalTokens == 0))
             {
-                <p class="text-muted text-center my-5">暂无请求数据</p>
+                <div class="eg-empty" role="status"><strong>暂无请求数据</strong><span>调整时间范围或筛选条件后重试。</span></div>
             }
             else
             {
-                <svg viewBox="0 0 @ChartW @ChartH" style="width:100%;height:280px" preserveAspectRatio="none">
+                <svg class="eg-chart" viewBox="0 0 @ChartW @ChartH" role="img" aria-labelledby="homeTrendTitle homeTrendDesc" preserveAspectRatio="none">
+                    <title id="homeTrendTitle">使用趋势</title>
+                    <desc id="homeTrendDesc">展示请求、Tokens 和失败请求的按小时变化趋势。详细数值见下方统计卡片。</desc>
                     @* horizontal gridlines *@
                     @for (var gi = 1; gi <= 4; gi++)
                     {
@@ -133,7 +135,7 @@ else if (stats is not null)
                 <div class="card-body">
                     @if (stats.ByModel.Count == 0)
                     {
-                        <p class="text-muted text-center my-4">暂无数据</p>
+                        <div class="eg-empty" role="status"><strong>暂无数据</strong><span>当前筛选条件没有可展示的记录。</span></div>
                     }
                     else
                     {
@@ -160,7 +162,7 @@ else if (stats is not null)
                 <div class="card-body">
                     @if (stats.ByService.Count == 0)
                     {
-                        <p class="text-muted text-center my-4">暂无数据</p>
+                        <div class="eg-empty" role="status"><strong>暂无数据</strong><span>当前筛选条件没有可展示的记录。</span></div>
                     }
                     else
                     {

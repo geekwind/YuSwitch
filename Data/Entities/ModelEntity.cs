@@ -41,10 +41,41 @@ public class ModelEntity
     public bool SupportsTools { get; set; } = true;
     public bool SupportsReasoning { get; set; } = false;
     public bool SupportsEmbeddings { get; set; } = false;
+    public bool SupportsRerank { get; set; } = false;
+    public bool SupportsImageGen { get; set; } = false;
+    public bool SupportsAudio { get; set; } = false;
     public decimal InputPricePer1M { get; set; }
     public decimal OutputPricePer1M { get; set; }
     public decimal CacheReadPricePer1M { get; set; }
+    public decimal CacheCreationPricePer1M { get; set; }
+    public decimal ReasoningPricePer1M { get; set; }
+    /// <summary>Per-image price (in Currency) for image generation/edits when token billing is unavailable.</summary>
+    public decimal PricePerImage { get; set; }
+    /// <summary>Per-1M-characters price (in Currency) for TTS speech models.</summary>
+    public decimal PricePer1MChars { get; set; }
+    /// <summary>Per-audio-minute price (in Currency) for Whisper/transcription/translation models.</summary>
+    public decimal PricePerAudioMinute { get; set; }
+    public int LongContextThreshold { get; set; }
+    public decimal LongContextInputMultiplier { get; set; } = 1.0m;
+    public decimal LongContextOutputMultiplier { get; set; } = 1.0m;
     public string Currency { get; set; } = "USD";
+
+    // Optional explicit upstream procurement pricing for this service+model.
+    // When all Upstream*PricePer1M are 0, upstream cost falls back to BaseCost * Service.CostMultiplier.
+    [MaxLength(16)]
+    public string UpstreamCurrency { get; set; } = "";
+    public decimal UpstreamInputPricePer1M { get; set; }
+    public decimal UpstreamOutputPricePer1M { get; set; }
+    public decimal UpstreamCacheReadPricePer1M { get; set; }
+    public decimal UpstreamCacheCreationPricePer1M { get; set; }
+    public decimal UpstreamReasoningPricePer1M { get; set; }
+
+    public bool HasExplicitUpstreamPrice() =>
+        UpstreamInputPricePer1M > 0 ||
+        UpstreamOutputPricePer1M > 0 ||
+        UpstreamCacheReadPricePer1M > 0 ||
+        UpstreamCacheCreationPricePer1M > 0 ||
+        UpstreamReasoningPricePer1M > 0;
 
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 

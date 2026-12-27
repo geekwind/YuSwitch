@@ -13,7 +13,7 @@
         <h1 class="eg-title">API Key 管理</h1>
         <p class="eg-sub">客户端凭此 Key 接入网关</p>
     </div>
-    <button class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" Size="14" /> 新建 Key</button>
+    <button type="button" class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" Size="14" /> 新建 Key</button>
 </div>
 
 <div class="card mb-4">
@@ -27,25 +27,25 @@
                 <span class="eg-ep-label">OpenAI 兼容</span>
                 <code class="eg-ep-url">@(BaseUrl)v1/chat/completions</code>
                 <span class="eg-ep-header">Authorization: Bearer &lt;Key&gt;</span>
-                <button class="eg-btn-icon" title="复制地址" @onclick="@(() => Copy($"{BaseUrl}v1/chat/completions"))"><Icon Name="copy" Size="13" /></button>
+                <button type="button" class="eg-btn-icon" title="复制地址" aria-label="复制调用地址" @onclick="@(() => Copy($"{BaseUrl}v1/chat/completions"))"><Icon Name="copy" Size="13" /></button>
             </div>
             <div class="eg-ep-row">
                 <span class="eg-ep-label">Anthropic 兼容</span>
                 <code class="eg-ep-url">@(BaseUrl)v1/messages</code>
                 <span class="eg-ep-header">x-api-key: &lt;Key&gt;</span>
-                <button class="eg-btn-icon" title="复制地址" @onclick="@(() => Copy($"{BaseUrl}v1/messages"))"><Icon Name="copy" Size="13" /></button>
+                <button type="button" class="eg-btn-icon" title="复制地址" aria-label="复制调用地址" @onclick="@(() => Copy($"{BaseUrl}v1/messages"))"><Icon Name="copy" Size="13" /></button>
             </div>
             <div class="eg-ep-row">
                 <span class="eg-ep-label">模型列表</span>
                 <code class="eg-ep-url">@(BaseUrl)v1/models</code>
                 <span class="eg-ep-header">GET，同 OpenAI 鉴权</span>
-                <button class="eg-btn-icon" title="复制地址" @onclick="@(() => Copy($"{BaseUrl}v1/models"))"><Icon Name="copy" Size="13" /></button>
+                <button type="button" class="eg-btn-icon" title="复制地址" aria-label="复制调用地址" @onclick="@(() => Copy($"{BaseUrl}v1/models"))"><Icon Name="copy" Size="13" /></button>
             </div>
             <div class="eg-ep-row">
                 <span class="eg-ep-label">SDK Base URL</span>
                 <code class="eg-ep-url">@(BaseUrl)v1</code>
                 <span class="eg-ep-header">OpenAI/Anthropic SDK 的 base_url</span>
-                <button class="eg-btn-icon" title="复制地址" @onclick="@(() => Copy($"{BaseUrl}v1"))"><Icon Name="copy" Size="13" /></button>
+                <button type="button" class="eg-btn-icon" title="复制地址" aria-label="复制调用地址" @onclick="@(() => Copy($"{BaseUrl}v1"))"><Icon Name="copy" Size="13" /></button>
             </div>
         </div>
         <details class="eg-ep-curl">
@@ -81,14 +81,14 @@ else
                 <span class="eg-mono-dim">@Truncate(k.AllowedModels, 40)</span>
                 <span class="eg-mono-dim">@LimitSummary(k)</span>
                 <span>
-                    <button type="button" class="eg-switch @(k.Enabled ? "on" : "")" title="@(k.Enabled ? "点击停用" : "点击启用")" @onclick="() => ToggleKey(k)"><span class="eg-switch-knob"></span></button>
+                    <button type="button" class="eg-switch @(k.Enabled ? "on" : "")" title="@(k.Enabled ? "点击停用" : "点击启用")" aria-label="@(k.Enabled ? $"停用 API Key {k.Name}" : $"启用 API Key {k.Name}")" aria-pressed="@k.Enabled" @onclick="() => ToggleKey(k)"><span class="eg-switch-knob"></span></button>
                 </span>
-                <span class="key-actions">
-                    <button class="eg-btn-icon" title="复制 Key" @onclick="() => Copy(k.KeyValue)"><Icon Name="copy" Size="13" /></button>
+                <span class="key-actions" aria-label="@($"API Key {k.Name} 操作")">
+                    <button type="button" class="eg-btn-icon" title="复制 Key" @onclick="() => Copy(k.KeyValue)"><Icon Name="copy" Size="13" /></button>
                     <button class="btn btn-sm btn-outline-secondary" @onclick="() => OpenEdit(k)">编辑</button>
                     <button class="btn btn-sm btn-outline-secondary" title="一键配置本地 Claude Code 使用此 Key" @onclick="() => Wire(k, WireTarget.Claude)">配 Claude</button>
                     <button class="btn btn-sm btn-outline-secondary" title="一键配置本地 Codex 使用此 Key" @onclick="() => Wire(k, WireTarget.Codex)">配 Codex</button>
-                    <button class="eg-btn-icon eg-btn-danger" title="删除" @onclick="() => DeleteKey(k.Id)"><Icon Name="trash" Size="13" /></button>
+                    <button type="button" class="eg-btn-icon eg-btn-danger" title="删除" aria-label="删除 API Key" @onclick="() => DeleteKey(k.Id)"><Icon Name="trash" Size="13" /></button>
                 </span>
             </div>
         }
@@ -99,10 +99,10 @@ else
 {
     <div class="modal d-block eg-modal-backdrop" tabindex="-1">
         <div class="modal-dialog">
-            <div class="modal-content">
+            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="key-editor-title">
                 <div class="modal-header">
-                    <h5 class="modal-title">@(editing.Id == 0 ? "新建 API Key" : $"编辑 API Key #{editing.Id}")</h5>
-                    <button type="button" class="btn-close" @onclick="CloseEditor"></button>
+                    <h5 id="key-editor-title" class="modal-title">@(editing.Id == 0 ? "新建 API Key" : $"编辑 API Key #{editing.Id}")</h5>
+                    <button type="button" class="btn-close" aria-label="关闭 API Key 编辑器" title="关闭" @onclick="CloseEditor"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -159,10 +159,10 @@ else
 {
     <div class="modal d-block eg-modal-backdrop" tabindex="-1">
         <div class="modal-dialog">
-            <div class="modal-content">
+            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="wire-result-title">
                 <div class="modal-header">
-                    <h5 class="modal-title">@(wireOk ? "配置完成" : "配置未完成")</h5>
-                    <button type="button" class="btn-close" @onclick="() => showWireResult = false"></button>
+                    <h5 id="wire-result-title" class="modal-title">@(wireOk ? "配置完成" : "配置未完成")</h5>
+                    <button type="button" class="btn-close" aria-label="关闭配置结果" title="关闭" @onclick="() => showWireResult = false"></button>
                 </div>
                 <div class="modal-body">
                     <p class="mb-0">@wireMessage</p>

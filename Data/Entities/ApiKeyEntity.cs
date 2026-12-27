@@ -21,6 +21,23 @@ public class ApiKeyEntity
     public bool Enabled { get; set; } = true;
     public int? UserId { get; set; }
     public UserEntity? OwnerUser { get; set; }
+    public int? GroupId { get; set; }
+    public GroupEntity? Group { get; set; }
+
+    /// <summary>Monetary quota limit for this key in atomic 1e-10 CNY units (0 = unlimited).</summary>
+    public long QuotaLimit { get; set; }
+    public long QuotaUsed { get; set; }
+
+    /// <summary>Sliding monetary rate limits in atomic 1e-10 CNY units (0 = unlimited).</summary>
+    public long RateLimit5h { get; set; }
+    public long RateLimit1d { get; set; }
+    public long RateLimit7d { get; set; }
+    public long Usage5h { get; set; }
+    public long Usage1d { get; set; }
+    public long Usage7d { get; set; }
+    public DateTime? Window5hStart { get; set; }
+    public DateTime? Window1dStart { get; set; }
+    public DateTime? Window7dStart { get; set; }
 
     /// <summary>Comma-separated allowed model names, or "*" for all.</summary>
     [MaxLength(2048)]
@@ -28,6 +45,9 @@ public class ApiKeyEntity
 
     /// <summary>Per-key QPM limit (0 = no limit).</summary>
     public int QpmLimit { get; set; } = 0;
+
+    /// <summary>Per-key concurrent in-flight inference limit (0 = no limit).</summary>
+    public int MaxConcurrency { get; set; } = 0;
 
     /// <summary>Per-key daily request quota (0 = unlimited).</summary>
     public int DailyQuota { get; set; } = 0;

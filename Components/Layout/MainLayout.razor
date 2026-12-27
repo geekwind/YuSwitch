@@ -6,23 +6,23 @@
 @implements IDisposable
 
 <div class="page">
-    <div class="sidebar">
+    <aside class="sidebar" aria-label="主导航">
         <NavMenu />
-    </div>
+    </aside>
 
     <main>
-        <div class="top-row">
+        <header class="top-row">
             <span class="eg-crumb">@Crumb</span>
             <span class="flex-fill"></span>
-            <span class="eg-status-pill" title="网关监听地址">
+            <span class="eg-status-pill" title="网关监听地址" role="status" aria-live="polite">
                 <span class="dot"></span>
                 网关运行中 · <span class="eg-mono">@Settings.ListenHost:@Settings.ListenPort</span>
             </span>
             <RealtimeStatus />
-            <button class="eg-theme-toggle" title="@(isDark ? "切换到浅色" : "切换到深色")" @onclick="ToggleTheme">
+            <button type="button" class="eg-theme-toggle" title="@(isDark ? "切换到浅色" : "切换到深色")" aria-label="@(isDark ? "切换到浅色主题" : "切换到深色主题")" aria-pressed="@isDark" @onclick="ToggleTheme">
                 <Icon Name="@(isDark ? "sun" : "moon")" Size="14" />
             </button>
-        </div>
+        </header>
 
         <article class="content">
             @Body
@@ -35,7 +35,7 @@
 <div id="blazor-error-ui">
     An unhandled error has occurred.
     <a href="" class="reload">Reload</a>
-    <a class="dismiss">🗙</a>
+    <a class="dismiss" aria-label="关闭错误提示">×</a>
 </div>
 
 @code {

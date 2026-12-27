@@ -17,7 +17,7 @@ public class ConfigService
     public ConfigService(IDbContextFactory<AppDbContext> dbf)
     {
         _dbf = dbf;
-        _snapshot = new ConfigSnapshot([], [], []);
+        _snapshot = new ConfigSnapshot([], [], [], [], [], []);
     }
 
     /// <summary>Current in-memory snapshot of all config.</summary>
@@ -30,13 +30,47 @@ public class ConfigService
         var services = await db.Services.AsNoTracking().ToListAsync(ct);
         var models = await db.Models.AsNoTracking().ToListAsync(ct);
         var keys = await db.ApiKeys.AsNoTracking().ToListAsync(ct);
-        var snap = new ConfigSnapshot(services, models, keys);
+        var catalog = await db.ModelCatalog.AsNoTracking().ToListAsync(ct);
+        var groups = await db.Groups.AsNoTracking().ToListAsync(ct);
+        var userGroupRates = await db.UserGroupRates.AsNoTracking().ToListAsync(ct);
+        var snap = new ConfigSnapshot(services, models, keys, catalog, groups, userGroupRates);
         _snapshot = snap;
         return snap;
     }
 
     public ApiKeyEntity? FindApiKey(string keyValue) =>
         _snapshot.ApiKeys.FirstOrDefault(k => k.Enabled && k.KeyValue == keyValue);
+
+    public GroupEntity? FindGroup(int? groupId) =>
+        groupId is int gid
+            ? _snapshot.Groups.FirstOrDefault(g => g.Id == gid && g.Enabled)
+            : null;
+
+    public (decimal BaseRate, decimal PeakRate, decimal EffectiveRate) ResolveRateMultiplier(
+        int? userId, GroupEntity? group, DateTime? localNow = null)
+    {
+        if (group is null) return (1.0m, 1.0m, 1.0m);
+        decimal baseRate = group.RateMultiplier >= 0 ? group.RateMultiplier : 1.0m;
+        if (userId is int uid)
+        {
+            var ov = _snapshot.UserGroupRates.FirstOrDefault(r => r.UserId == uid && r.GroupId == group.Id);
+            if (ov is not null && ov.RateMultiplier >= 0)
+                baseRate = ov.RateMultiplier;
+        }
+        var peak = group.PeakMultiplierAt(localNow ?? DateTime.Now);
+        return (baseRate, peak, Math.Max(0m, baseRate * peak));
+    }
+
+    public PricingCatalogService.ResolvedModelPrice? ResolveModelPricing(
+        string requestedModel, int? preferredServiceId = null)
+    {
+        var snap = _snapshot;
+        ModelEntity? mdl = null;
+        if (preferredServiceId is int sid)
+            mdl = snap.Models.FirstOrDefault(m => m.Enabled && m.ServiceId == sid && m.Matches(requestedModel));
+        mdl ??= snap.Models.FirstOrDefault(m => m.Enabled && m.Matches(requestedModel));
+        return PricingCatalogService.Resolve(requestedModel, mdl, snap.CatalogPrices);
+    }
 
     /// <summary>
     /// Find all enabled services + their models that serve the requested model
@@ -83,4 +117,11 @@ public class ConfigService
 public record ConfigSnapshot(
     List<ServiceEntity> Services,
     List<ModelEntity> Models,
-    List<ApiKeyEntity> ApiKeys);
+    List<ApiKeyEntity> ApiKeys,
+    List<ModelPriceEntity> CatalogPrices,
+    List<GroupEntity> Groups,
+    List<UserGroupRateEntity> UserGroupRates)
+{
+    public ConfigSnapshot(List<ServiceEntity> services, List<ModelEntity> models, List<ApiKeyEntity> apiKeys)
+        : this(services, models, apiKeys, [], [], []) { }
+}

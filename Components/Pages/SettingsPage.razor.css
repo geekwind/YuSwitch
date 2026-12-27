@@ -60,3 +60,21 @@
     font-family: 'JetBrains Mono', monospace;
     text-align: right;
 }
+
+
+/* Configuration controls: preserve a compact rhythm without sacrificing touch targets. */
+.eg-settings-tabs { gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.eg-settings-tab { min-height: 42px; white-space: nowrap; }
+.eg-settings-card .card-header { font-weight: 600; letter-spacing: .01em; }
+.eg-settings-card .card-body { padding: 18px 20px; }
+.eg-settings-card .form-control, .eg-settings-card .form-select { min-height: 36px; }
+.eg-settings-card .alert { line-height: 1.55; }
+
+@media (max-width: 720px) {
+    .eg-settings { max-width: none; }
+    .eg-settings-tabs { margin-inline: -4px; padding-inline: 4px; flex-wrap: nowrap; }
+    .eg-settings-tab { padding-inline: 11px; }
+    .eg-settings-card .card-body { padding: 16px; }
+    .eg-settings-card .eg-drawer-foot { align-items: stretch; flex-direction: column; gap: 10px; }
+    .eg-settings-card .eg-drawer-foot-btns { justify-content: flex-end; flex-wrap: wrap; }
+}

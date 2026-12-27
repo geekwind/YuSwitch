@@ -32,6 +32,9 @@ public class ServiceEntity
     /// <summary>Priority for failover (lower = tried first).</summary>
     public int Priority { get; set; } = 0;
 
+    /// <summary>Upstream procurement cost multiplier (e.g. 1.0 = face price, 0.5 = 50% discount).</summary>
+    public decimal CostMultiplier { get; set; } = 1.0m;
+
     /// <summary>Credentials as JSON (api_key, appid, ...). Stored opaquely.</summary>
     public string CredentialsJson { get; set; } = "{}";
 

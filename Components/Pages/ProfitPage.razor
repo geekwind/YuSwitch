@@ -1,0 +1,580 @@
+@page "/profit"
+@inject HttpClient Http
+@inject AppSettingsService Settings
+@inject ToastService Toasts
+@using System.Text.Json
+@using YuSwitch.Services
+
+<PageTitle>利润统计</PageTitle>
+
+<div class="eg-pagehead">
+    <div>
+        <h1 class="eg-title">利润统计</h1>
+        <p class="eg-sub">对比上游服务商采购成本与系统对外售价，按服务商 / 模型 / 分组 / 用户核算代理毛利与亏损预警</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-secondary btn-sm" href="services">配置服务商采购价</a>
+        <a class="btn btn-outline-secondary btn-sm" href="pricing">配置模型售价</a>
+        <button class="btn btn-ghost btn-sm" @onclick="LoadAsync"><Icon Name="arrow-clockwise" Size="13" /> 刷新</button>
+    </div>
+</div>
+
+<!-- 筛选条件 -->
+<div class="card mb-3">
+    <div class="card-body py-2">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-2">
+                <label class="eg-label mb-1" for="profit-filter-hours">统计周期</label>
+                <select id="profit-filter-hours" class="form-select form-select-sm" @bind="hours" @bind:after="LoadAsync">
+                    <option value="24">最近 24 小时</option>
+                    <option value="72">最近 3 天</option>
+                    <option value="168">最近 7 天</option>
+                    <option value="720">最近 30 天</option>
+                    <option value="0">全部历史</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="eg-label mb-1" for="profit-filter-service">服务商</label>
+                <select id="profit-filter-service" class="form-select form-select-sm" @bind="filterService" @bind:after="LoadAsync">
+                    <option value="">全部服务商</option>
+                    @foreach (var s in serviceOptions)
+                    {
+                        <option value="@s">@s</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="eg-label mb-1" for="profit-filter-model">模型</label>
+                <select id="profit-filter-model" class="form-select form-select-sm" @bind="filterModel" @bind:after="LoadAsync">
+                    <option value="">全部模型</option>
+                    @foreach (var m in modelOptions)
+                    {
+                        <option value="@m">@m</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="eg-label mb-1" for="profit-filter-group">分组</label>
+                <select id="profit-filter-group" class="form-select form-select-sm" @bind="filterGroupId" @bind:after="LoadAsync">
+                    <option value="">全部分组</option>
+                    @foreach (var g in groupOptions)
+                    {
+                        <option value="@g.Id">@g.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="eg-label mb-1" for="profit-filter-billing">结算方式</label>
+                <select id="profit-filter-billing" class="form-select form-select-sm" @bind="filterBillingType" @bind:after="LoadAsync">
+                    <option value="">全部方式</option>
+                    <option value="balance">余额按量</option>
+                    <option value="subscription">订阅额度</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button class="btn btn-sm btn-outline-secondary w-100" @onclick="ResetFilters">重置筛选</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (loading)
+{
+    <p><span class="spinner-border spinner-border-sm"></span> 统计计算中...</p>
+}
+else if (data is not null)
+{
+    @if (data.Summary.EqualCostRequests > 0)
+    {
+        <div class="alert alert-info py-2 small mb-3">
+            当前统计窗口内有 <strong>@UiFormat.N(data.Summary.EqualCostRequests)</strong> 次调用的“上游采购成本 = 系统基准售价”（未单独配置采购价且服务商成本倍率为 1.0）。
+            您可在 <a href="services">服务管理</a> 设置渠道成本折扣倍率（如 <code>0.5</code>）或在模型配置中填写<strong>上游采购单价</strong>，即可精准统计价差利润。
+        </div>
+    }
+
+    @if (data.Summary.LossRequests > 0)
+    {
+        <div class="alert alert-warning py-2 small mb-3">
+            检测到 <strong>@UiFormat.N(data.Summary.LossRequests)</strong> 次负毛利调用（用户实付低于上游采购成本），累计倒贴亏损 <strong>@UiFormat.Yuan(data.Summary.LossAmount, 2, 6)</strong>（建议检查分组折扣倍率或启用分组毛利风控）。
+        </div>
+    }
+
+    <!-- 核心利润 KPI -->
+    <div class="eg-statbar mb-3">
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">真实现金总营收</div>
+            <div class="eg-statcell-value" title="精确值：@UiFormat.Yuan(data.Summary.CashRevenue, 10, 10)" tabindex="0">@UiFormat.Yuan(data.Summary.CashRevenue, 2, 6)</div>
+            <div class="eg-statcell-sub">按量 @UiFormat.Yuan(data.Summary.BalanceRevenue, 2, 4) + 售卡 @UiFormat.Yuan(data.Summary.SubscriptionPurchaseRevenue, 2, 4)</div>
+        </div>
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">上游总采购成本</div>
+            <div class="eg-statcell-value text-secondary" title="精确值：@UiFormat.Yuan(data.Summary.TotalUpstreamCost, 10, 10)" tabindex="0">@UiFormat.Yuan(data.Summary.TotalUpstreamCost, 2, 6)</div>
+            <div class="eg-statcell-sub">约 @UiFormat.Usd(data.Summary.TotalUpstreamCost, Settings.UsdToCnyRate, 2, 6)</div>
+        </div>
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">综合代理毛利 (收款口径)</div>
+            <div class="eg-statcell-value @(data.Summary.CashProfit >= 0 ? "text-success" : "text-danger")" title="精确值：@UiFormat.Yuan(data.Summary.CashProfit, 10, 10)" tabindex="0">@UiFormat.Yuan(data.Summary.CashProfit, 2, 6)@ProfitWord(data.Summary.CashProfit)</div>
+            <div class="eg-statcell-sub">毛利率 @data.Summary.CashMarginPct.ToString("0.00")% · 约 @UiFormat.Usd(data.Summary.CashProfit, Settings.UsdToCnyRate, 2, 6)</div>
+        </div>
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">按调用差价利润 (含订阅折算)</div>
+            <div class="eg-statcell-value @(data.Summary.PerCallProfit >= 0 ? "text-success" : "text-danger")">@UiFormat.Yuan(data.Summary.PerCallProfit, 2, 6)@ProfitWord(data.Summary.PerCallProfit)</div>
+            <div class="eg-statcell-sub">折算 @UiFormat.Yuan(data.Summary.BilledValue, 2, 4) · 毛利率 @data.Summary.PerCallMarginPct.ToString("0.00")%</div>
+        </div>
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">已计费调用 / Tokens</div>
+            <div class="eg-statcell-value">@UiFormat.N(data.Summary.Requests)</div>
+            <div class="eg-statcell-sub">Tokens @UiFormat.Tokens(data.Summary.TotalTokens) · 按量 @UiFormat.N(data.Summary.BalanceRequests) / 订阅 @UiFormat.N(data.Summary.SubscriptionRequests)</div>
+        </div>
+    </div>
+
+    <!-- 趋势对比 -->
+    @if (data.Timeline.Count > 0)
+    {
+        var maxVal = Math.Max(1L, data.Timeline.Max(t => Math.Max(t.BilledValue, t.UpstreamCost)));
+        <div class="card mb-3">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span>售价、上游成本与毛利趋势</span>
+                <span class="small text-muted">按@(hours is > 0 and <= 48 ? "小时" : "天")聚合 · 对外定价折算口径</span>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th style="width:140px">时段</th>
+                                <th style="width:80px">调用数</th>
+                                <th>营收 vs 成本可视化</th>
+                                <th class="text-end" style="width:130px">对外定价/实收</th>
+                                <th class="text-end" style="width:130px">上游采购成本</th>
+                                <th class="text-end" style="width:130px">利润</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var t in data.Timeline)
+                            {
+                                var revW = t.BilledValue * 100.0 / maxVal;
+                                var costW = t.UpstreamCost * 100.0 / maxVal;
+                                <tr>
+                                    <td class="small font-monospace">@t.Bucket</td>
+                                    <td class="small">@UiFormat.N(t.Requests)</td>
+                                    <td>
+                                        <div class="d-flex flex-column gap-1">
+                                            <div class="bg-light rounded" style="height:6px;overflow:hidden">
+                                                <div class="bg-primary" style="height:100%;width:@revW.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)%" title="营收" tabindex="0"></div>
+                                            </div>
+                                            <div class="bg-light rounded" style="height:6px;overflow:hidden">
+                                                <div class="bg-secondary" style="height:100%;width:@costW.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)%" title="成本" tabindex="0"></div>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td class="text-end small font-monospace">@UiFormat.Yuan(t.BilledValue, 2, 6)</td>
+                                    <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(t.UpstreamCost, 2, 6)</td>
+                                    <td class="text-end small font-monospace fw-semibold @(t.Profit >= 0 ? "text-success" : "text-danger")">@UiFormat.Yuan(t.Profit, 2, 6)@ProfitWord(t.Profit)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- 多维度明细 Tabs -->
+    <!-- 多维度明细 Tabs：互斥标签页用 .eg-segmented，不占用主操作位 -->
+    <div class="mb-2 d-flex gap-2 flex-wrap">
+        <div class="eg-segmented" role="tablist" aria-label="利润统计维度">
+            <button type="button" role="tab" aria-selected="@(tab == "service")" class="btn @(tab == "service" ? "on" : "")" @onclick='() => tab = "service"'>按服务商 (@data.ByService.Count)</button>
+            <button type="button" role="tab" aria-selected="@(tab == "model")" class="btn @(tab == "model" ? "on" : "")" @onclick='() => tab = "model"'>按模型 (@data.ByModel.Count)</button>
+            <button type="button" role="tab" aria-selected="@(tab == "group")" class="btn @(tab == "group" ? "on" : "")" @onclick='() => tab = "group"'>按分组 (@data.ByGroup.Count)</button>
+            <button type="button" role="tab" aria-selected="@(tab == "user")" class="btn @(tab == "user" ? "on" : "")" @onclick='() => tab = "user"'>按用户 (@data.ByUser.Count)</button>
+            <button type="button" role="tab" aria-selected="@(tab == "calls")" class="btn @(tab == "calls" ? "on" : "")" @onclick='() => tab = "calls"'>亏损与最近调用 (@data.RecentCalls.Count)</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="table-responsive">
+            @if (tab == "service")
+            {
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>服务提供商</th>
+                            <th>成本折扣倍率</th>
+                            <th>调用数</th>
+                            <th>总 Tokens</th>
+                            <th class="text-end">均售价 (¥/1M)</th>
+                            <th class="text-end">均进价 (¥/1M)</th>
+                            <th class="text-end">系统售价总额</th>
+                            <th class="text-end">上游成本总额</th>
+                            <th class="text-end">代理利润</th>
+                            <th class="text-end">毛利率</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in data.ByService)
+                        {
+                            <tr>
+                                <td class="fw-medium">@r.Key</td>
+                                <td class="small font-monospace">@(r.ConfiguredCostMultiplier?.ToString("0.###") ?? "-") ×</td>
+                                <td class="small">@UiFormat.N(r.Requests)</td>
+                                <td class="small">@UiFormat.Tokens(r.TotalTokens)</td>
+                                <td class="text-end small font-monospace">¥@UiFormat.Dec(r.AvgSalePer1MCny, 0, 4)</td>
+                                <td class="text-end small font-monospace text-muted">¥@UiFormat.Dec(r.AvgUpstreamPer1MCny, 0, 4)</td>
+                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.BilledValue, 2, 6)</td>
+                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
+                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
+                                    <div>@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</div>
+                                    <div class="small fw-normal text-muted">约 @UiFormat.Usd(r.Profit, Settings.UsdToCnyRate, 2, 4)</div>
+                                </td>
+                                <td class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">@r.MarginPct.ToString("0.00")%</td>
+                            </tr>
+                        }
+                        @if (data.ByService.Count == 0)
+                        {
+                            <tr><td colspan="10" class="text-center text-muted py-4">暂无已计费数据</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if (tab == "model")
+            {
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>模型名称</th>
+                            <th>调用数</th>
+                            <th>总 Tokens</th>
+                            <th class="text-end">均售价 (¥/1M)</th>
+                            <th class="text-end">均进价 (¥/1M)</th>
+                            <th class="text-end">系统售价总额</th>
+                            <th class="text-end">上游成本总额</th>
+                            <th class="text-end">代理利润</th>
+                            <th class="text-end">毛利率</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in data.ByModel)
+                        {
+                            <tr>
+                                <td class="fw-medium"><code>@r.Key</code></td>
+                                <td class="small">@UiFormat.N(r.Requests)</td>
+                                <td class="small">@UiFormat.Tokens(r.TotalTokens)</td>
+                                <td class="text-end small font-monospace">¥@UiFormat.Dec(r.AvgSalePer1MCny, 0, 4)</td>
+                                <td class="text-end small font-monospace text-muted">¥@UiFormat.Dec(r.AvgUpstreamPer1MCny, 0, 4)</td>
+                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.BilledValue, 2, 6)</td>
+                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
+                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
+                                    <div>@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</div>
+                                    <div class="small fw-normal text-muted">约 @UiFormat.Usd(r.Profit, Settings.UsdToCnyRate, 2, 4)</div>
+                                </td>
+                                <td class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">@r.MarginPct.ToString("0.00")%</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if (tab == "group")
+            {
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>分组</th>
+                            <th>模式</th>
+                            <th>调用数</th>
+                            <th>总 Tokens</th>
+                            <th class="text-end">对外计费总额</th>
+                            <th class="text-end">上游采购成本</th>
+                            <th class="text-end">利润差价</th>
+                            <th class="text-end">毛利率</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in data.ByGroup)
+                        {
+                            <tr>
+                                <td class="fw-medium">@r.GroupName</td>
+                                <td><span class="badge @(r.SubscriptionType == "subscription" ? "bg-info text-dark" : "bg-secondary")">@(r.SubscriptionType == "subscription" ? "订阅" : "余额")</span></td>
+                                <td class="small">@UiFormat.N(r.Requests)</td>
+                                <td class="small">@UiFormat.Tokens(r.TotalTokens)</td>
+                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.BilledValue, 2, 6)</td>
+                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
+                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</td>
+                                <td class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">@r.MarginPct.ToString("0.00")%</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else if (tab == "user")
+            {
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>用户</th>
+                            <th>调用数</th>
+                            <th>总 Tokens</th>
+                            <th class="text-end">余额实付</th>
+                            <th class="text-end">订阅额度消耗</th>
+                            <th class="text-end">上游成本</th>
+                            <th class="text-end">贡献毛利</th>
+                            <th class="text-end">毛利率</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in data.ByUser)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="fw-medium small">@r.Email</div>
+                                    @if (!string.IsNullOrEmpty(r.Username)) { <div class="text-muted small">@r.Username</div> }
+                                </td>
+                                <td class="small">@UiFormat.N(r.Requests)</td>
+                                <td class="small">@UiFormat.Tokens(r.TotalTokens)</td>
+                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.BalanceRevenue, 2, 6)</td>
+                                <td class="text-end small font-monospace text-info">@UiFormat.Yuan(r.SubscriptionUsageValue, 2, 6)</td>
+                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
+                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</td>
+                                <td class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">@r.MarginPct.ToString("0.00")%</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else
+            {
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>时间</th>
+                            <th>服务商 / 模型</th>
+                            <th>用户 / 分组</th>
+                            <th>Tokens</th>
+                            <th>倍率 (用户×/上游×)</th>
+                            <th class="text-end">用户实付</th>
+                            <th class="text-end">上游成本</th>
+                            <th class="text-end">单笔利润</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in data.RecentCalls)
+                        {
+                            <tr class="@(r.Profit < 0 ? "table-warning" : "")">
+                                <td class="small font-monospace">@r.Timestamp.ToString("MM-dd HH:mm:ss")</td>
+                                <td class="small">
+                                    <div>@r.ServiceName</div>
+                                    <code>@r.Model</code>
+                                </td>
+                                <td class="small">
+                                    <div>@r.UserEmail</div>
+                                    <span class="text-muted">@(string.IsNullOrEmpty(r.GroupName) ? "-" : r.GroupName) · @r.BillingType</span>
+                                </td>
+                                <td class="small" title="精确值：@UiFormat.N(r.TotalTokens)" tabindex="0">@UiFormat.Tokens(r.TotalTokens)</td>
+                                <td class="small font-monospace">@r.RateMultiplier.ToString("0.##")× / @r.ServiceCostMultiplier.ToString("0.##")×</td>
+                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.Cost, 2, 6)</td>
+                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
+                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
+                                    @UiFormat.Yuan(r.Profit, 2, 6) (@r.MarginPct.ToString("0.0")%)@ProfitWord(r.Profit)
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
+
+    private int hours = 168;
+    private string filterService = "";
+    private string filterModel = "";
+    private string filterGroupId = "";
+    private string filterBillingType = "";
+    private string tab = "service";
+    private bool loading = true;
+
+    private ProfitStatsResponse? data;
+    private List<string> serviceOptions = new();
+    private List<string> modelOptions = new();
+    private List<GroupOpt> groupOptions = new();
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task ResetFilters()
+    {
+        hours = 168;
+        filterService = "";
+        filterModel = "";
+        filterGroupId = "";
+        filterBillingType = "";
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        try
+        {
+            var qs = $"hours={hours}";
+            if (!string.IsNullOrWhiteSpace(filterService)) qs += $"&service={Uri.EscapeDataString(filterService)}";
+            if (!string.IsNullOrWhiteSpace(filterModel)) qs += $"&model={Uri.EscapeDataString(filterModel)}";
+            if (!string.IsNullOrWhiteSpace(filterGroupId)) qs += $"&groupId={Uri.EscapeDataString(filterGroupId)}";
+            if (!string.IsNullOrWhiteSpace(filterBillingType)) qs += $"&billingType={Uri.EscapeDataString(filterBillingType)}";
+
+            var raw = await Http.GetStringAsync($"admin/profit-stats?{qs}");
+            data = JsonSerializer.Deserialize<ProfitStatsResponse>(raw, JsonOpts);
+            if (data?.FilterOptions is { } fo)
+            {
+                serviceOptions = fo.Services;
+                modelOptions = fo.Models;
+                groupOptions = fo.Groups;
+            }
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error($"加载利润统计失败: {ex.Message}");
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    // 盈利 / 亏损不能只靠颜色表达：在金额后跟一个带图标和文字的小标签。
+    // 数值本身（含负号）仍由 UiFormat.Yuan 输出，这里不做任何格式改动。
+    private static RenderFragment ProfitWord(long profit) => __builder =>
+    {
+        @if (profit < 0)
+        {
+            <span class="eg-profit-tag eg-profit-tag--loss"><Icon Name="warning" Size="12" /> 亏损</span>
+        }
+        else
+        {
+            <span class="eg-profit-tag eg-profit-tag--gain"><Icon Name="trending-up" Size="12" /> 盈利</span>
+        }
+    };
+
+    private sealed class ProfitStatsResponse
+    {
+        public int Hours { get; set; }
+        public SummaryDto Summary { get; set; } = new();
+        public List<AggDto> ByService { get; set; } = new();
+        public List<AggDto> ByModel { get; set; } = new();
+        public List<GroupAggDto> ByGroup { get; set; } = new();
+        public List<UserAggDto> ByUser { get; set; } = new();
+        public List<TimelineDto> Timeline { get; set; } = new();
+        public List<RecentCallDto> RecentCalls { get; set; } = new();
+        public FilterOptDto? FilterOptions { get; set; }
+    }
+
+    private sealed class SummaryDto
+    {
+        public int Requests { get; set; }
+        public int BalanceRequests { get; set; }
+        public int SubscriptionRequests { get; set; }
+        public long TotalTokens { get; set; }
+        public long BalanceRevenue { get; set; }
+        public long SubscriptionUsageValue { get; set; }
+        public long SubscriptionPurchaseRevenue { get; set; }
+        public long BilledValue { get; set; }
+        public long CashRevenue { get; set; }
+        public long BalanceUpstreamCost { get; set; }
+        public long SubscriptionUpstreamCost { get; set; }
+        public long TotalUpstreamCost { get; set; }
+        public long BalanceProfit { get; set; }
+        public decimal BalanceMarginPct { get; set; }
+        public long CashProfit { get; set; }
+        public decimal CashMarginPct { get; set; }
+        public long PerCallProfit { get; set; }
+        public decimal PerCallMarginPct { get; set; }
+        public int LossRequests { get; set; }
+        public long LossAmount { get; set; }
+        public int EqualCostRequests { get; set; }
+    }
+
+    private sealed class AggDto
+    {
+        public string Key { get; set; } = "";
+        public int Requests { get; set; }
+        public long TotalTokens { get; set; }
+        public long BilledValue { get; set; }
+        public long UpstreamCost { get; set; }
+        public long Profit { get; set; }
+        public decimal MarginPct { get; set; }
+        public decimal? ConfiguredCostMultiplier { get; set; }
+        public decimal AvgSalePer1MCny { get; set; }
+        public decimal AvgUpstreamPer1MCny { get; set; }
+    }
+
+    private sealed class GroupAggDto
+    {
+        public int? GroupId { get; set; }
+        public string GroupName { get; set; } = "";
+        public string SubscriptionType { get; set; } = "standard";
+        public int Requests { get; set; }
+        public long TotalTokens { get; set; }
+        public long BilledValue { get; set; }
+        public long UpstreamCost { get; set; }
+        public long Profit { get; set; }
+        public decimal MarginPct { get; set; }
+    }
+
+    private sealed class UserAggDto
+    {
+        public int UserId { get; set; }
+        public string Email { get; set; } = "";
+        public string Username { get; set; } = "";
+        public int Requests { get; set; }
+        public long TotalTokens { get; set; }
+        public long BalanceRevenue { get; set; }
+        public long SubscriptionUsageValue { get; set; }
+        public long BilledValue { get; set; }
+        public long UpstreamCost { get; set; }
+        public long Profit { get; set; }
+        public decimal MarginPct { get; set; }
+    }
+
+    private sealed class TimelineDto
+    {
+        public string Bucket { get; set; } = "";
+        public int Requests { get; set; }
+        public long BilledValue { get; set; }
+        public long UpstreamCost { get; set; }
+        public long Profit { get; set; }
+    }
+
+    private sealed class RecentCallDto
+    {
+        public long Id { get; set; }
+        public DateTime Timestamp { get; set; }
+        public string ServiceName { get; set; } = "";
+        public string Model { get; set; } = "";
+        public string UserEmail { get; set; } = "";
+        public string GroupName { get; set; } = "";
+        public string BillingType { get; set; } = "";
+        public int TotalTokens { get; set; }
+        public long Cost { get; set; }
+        public long BaseCost { get; set; }
+        public long UpstreamCost { get; set; }
+        public long Profit { get; set; }
+        public decimal MarginPct { get; set; }
+        public decimal RateMultiplier { get; set; }
+        public decimal ServiceCostMultiplier { get; set; }
+    }
+
+    private sealed class FilterOptDto
+    {
+        public List<string> Services { get; set; } = new();
+        public List<string> Models { get; set; } = new();
+        public List<GroupOpt> Groups { get; set; } = new();
+    }
+
+    private sealed class GroupOpt
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+    }
+}

@@ -1,0 +1,645 @@
+@page "/pricing"
+@inject HttpClient Http
+@inject AppSettingsService Settings
+@inject ToastService Toasts
+@inject IJSRuntime JS
+@using YuSwitch.Services
+
+<PageTitle>模型定价</PageTitle>
+
+<div class="eg-pagehead">
+    <div>
+        <h1 class="eg-title">模型定价</h1>
+        <p class="eg-sub">全局标准价目表（兜底价格库）+ 服务商模型覆盖定价；所有报价均自动折算人民币元与美元 (1 USD = ¥@Settings.UsdToCnyRate)</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <div class="eg-segmented" role="tablist" aria-label="定价视图">
+            <button type="button" role="tab" aria-selected="@(tab == "catalog")" class="btn @(tab == "catalog" ? "on" : "")" @onclick='() => tab = "catalog"'>全局价目表</button>
+            <button type="button" role="tab" aria-selected="@(tab == "service")" class="btn @(tab == "service" ? "on" : "")" @onclick='() => tab = "service"'>服务商模型覆盖</button>
+        </div>
+        @if (tab == "catalog")
+        {
+            <button class="btn btn-outline-primary btn-sm" @onclick="OpenImport"><Icon Name="download-simple" Size="13" /> 导入 LiteLLM JSON</button>
+        }
+        <button class="btn btn-ghost btn-sm" @onclick="LoadAsync"><Icon Name="arrow-clockwise" Size="13" /> 刷新</button>
+    </div>
+</div>
+
+<div class="alert alert-info py-2 small mb-3">
+    <strong>三层定价解析链：</strong>服务商模型独立定价（非 0 时优先） → <strong>全局标准价目表</strong> → 内置兜底。单价直接填<strong>元 / 1M tokens</strong>（CNY）或<strong>美元 / 1M tokens</strong>（USD），内部按 <strong>10 位小数</strong>精确结算（与 sub2api 一致）。
+</div>
+
+@if (tab == "catalog")
+{
+    <div class="card mb-3">
+        <div class="card-header">新增 / 更新全局标准模型价格</div>
+        <div class="card-body">
+            <div class="row g-2 align-items-end">
+                <div class="col-6 col-md-2">
+                    <label class="form-label small" for="catModel">模型名 / 前缀<span class="eg-req">*</span></label>
+                    <input id="catModel" class="form-control form-control-sm @(catFieldErrors.ContainsKey("modelName") ? "is-invalid" : "")" aria-describedby="catModelError" aria-invalid="@(catFieldErrors.ContainsKey("modelName"))" placeholder="如 gpt-5.4" required @bind="catModel" />
+                    @if (catFieldErrors.TryGetValue("modelName", out var modelErr)) { <div class="invalid-feedback d-block" id="catModelError">@modelErr</div> }
+                </div>
+                <div class="col-6 col-md-1">
+                    <label class="form-label small" for="catCurrency">币种</label>
+                    <select id="catCurrency" class="form-select form-select-sm" @bind="catCurrency">
+                        <option value="USD">USD</option>
+                        <option value="CNY">CNY</option>
+                    </select>
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catIn">输入/1M</label>
+                    <input id="catIn" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catIn" />
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catOut">输出/1M</label>
+                    <input id="catOut" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catOut" />
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catCacheRead">缓存读/1M</label>
+                    <input id="catCacheRead" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catCacheRead" />
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catCacheCreate">缓存写/1M</label>
+                    <input id="catCacheCreate" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catCacheCreate" />
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catReason">推理/1M</label>
+                    <input id="catReason" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catReason" />
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catPerImg" title="每张图片单价（如 dall-e-3）">图片/张</label>
+                    <input id="catPerImg" class="form-control form-control-sm" type="number" step="0.001" min="0" @bind="catPerImg" />
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catPer1MChars" title="TTS 每百万字符单价">语音字/1M</label>
+                    <input id="catPer1MChars" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catPer1MChars" />
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catPerAudMin" title="ASR/翻译每分钟单价">音频/分</label>
+                    <input id="catPerAudMin" class="form-control form-control-sm" type="number" step="0.001" min="0" @bind="catPerAudMin" />
+                </div>
+                <div class="col-4 col-md-1">
+                    <label class="form-label small" for="catLcThreshold">长文阈值</label>
+                    <input id="catLcThreshold" class="form-control form-control-sm" type="number" min="0" @bind="catLcThreshold" />
+                </div>
+                <div class="col-8 col-md-1">
+                    <label class="form-label small" for="catLcIn">长文入×/出×</label>
+                    <div class="d-flex gap-1">
+                        <input id="catLcIn" class="form-control form-control-sm" type="number" step="0.1" min="1" aria-label="长上下文输入倍率" @bind="catLcIn" />
+                        <input id="catLcOut" class="form-control form-control-sm" type="number" step="0.1" min="1" aria-label="长上下文输出倍率" @bind="catLcOut" />
+                    </div>
+                </div>
+                <div class="col-12 col-md-2">
+                    <button class="btn btn-sm btn-primary w-100" disabled="@saving" @onclick="AddCatalog">保存至价目表</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="mb-2">
+        <input class="form-control" style="max-width:280px" placeholder="搜索价目表模型..." aria-label="搜索价目表模型" @bind="catSearch" @bind:event="oninput" />
+    </div>
+
+    @if (catalog is null)
+    {
+        <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+    }
+    else
+    {
+        <div class="card">
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>模型名</th>
+                            <th>原币种</th>
+                            <th>输入/1M (折¥)</th>
+                            <th>输出/1M (折¥)</th>
+                            <th>缓存读/写</th>
+                            <th>推理/1M</th>
+                            <th>媒体按量 (图/字/分)</th>
+                            <th>长上下文梯阶</th>
+                            <th class="text-end">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in FilteredCatalog)
+                        {
+                            <tr>
+                                <td class="font-monospace"><span class="eg-cell-primary eg-truncate" title="@c.ModelName" tabindex="0">@c.ModelName</span></td>
+                                <td><span class="badge bg-secondary">@c.Currency</span></td>
+                                <td class="font-monospace">@FormatWithCny(c.InputPricePer1M, c.Currency)</td>
+                                <td class="font-monospace">@FormatWithCny(c.OutputPricePer1M, c.Currency)</td>
+                                <td class="font-monospace small">@c.CacheReadPricePer1M / @c.CacheCreationPricePer1M</td>
+                                <td class="font-monospace">@c.ReasoningPricePer1M</td>
+                                <td class="font-monospace small">
+                                    @(c.PricePerImage > 0 || c.PricePer1MChars > 0 || c.PricePerAudioMinute > 0
+                                        ? $"图:{c.PricePerImage} 字:{c.PricePer1MChars} 分:{c.PricePerAudioMinute}"
+                                        : "-")
+                                </td>
+                                <td class="font-monospace small">
+                                    @(c.LongContextThreshold > 0 ? $">{UiFormat.N(c.LongContextThreshold)} ({c.LongContextInputMultiplier}x/{c.LongContextOutputMultiplier}x)" : "-")
+                                </td>
+                                <td class="text-end">
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => FillCatalogForm(c)">载入编辑</button>
+                                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => DeleteCatalog(c.Id)">删除</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+}
+else
+{
+    <div class="d-flex gap-2 mb-3 align-items-center flex-wrap">
+        <input class="form-control" style="max-width:280px" placeholder="搜索模型名或服务名..." aria-label="搜索模型名或服务名" @bind="search" @bind:event="oninput" />
+        <select class="form-select" style="max-width:220px" aria-label="按服务筛选" @bind="serviceFilter">
+            <option value="">全部服务</option>
+            @foreach (var s in ServiceNames)
+            {
+                <option value="@s">@s</option>
+            }
+        </select>
+    </div>
+
+    @if (models is null)
+    {
+        <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+    }
+    else if (Filtered.Count == 0)
+    {
+        <div class="alert alert-info">暂无模型记录，请先在「服务管理」中添加服务与模型。</div>
+    }
+    else
+    {
+        <div class="card">
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th>服务</th>
+                            <th>模型名称</th>
+                            <th style="width:100px">售价入/1M</th>
+                            <th style="width:100px">售价出/1M</th>
+                            <th style="width:100px">进价入/1M</th>
+                            <th style="width:100px">进价出/1M</th>
+                            <th style="width:90px">缓存读/1M</th>
+                            <th style="width:90px">缓存写/1M</th>
+                            <th style="width:90px">推理/1M</th>
+                            <th style="width:120px">图/字1M/音分</th>
+                            <th style="width:90px">长文阈值</th>
+                            <th style="width:76px">售价币种</th>
+                            <th style="width:76px">进价币种</th>
+                            <th style="width:52px">启用</th>
+                            <th style="width:116px" class="text-end">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var m in Filtered)
+                        {
+                            var isEditing = editingId == m.Id;
+                            var usesCat = m.InputPricePer1M == 0 && m.OutputPricePer1M == 0 && m.CacheReadPricePer1M == 0 && m.CacheCreationPricePer1M == 0 && m.ReasoningPricePer1M == 0 && m.PricePerImage == 0 && m.PricePer1MChars == 0 && m.PricePerAudioMinute == 0;
+                            var hasUpPrice = m.UpstreamInputPricePer1M > 0 || m.UpstreamOutputPricePer1M > 0 || m.UpstreamCacheReadPricePer1M > 0 || m.UpstreamCacheCreationPricePer1M > 0 || m.UpstreamReasoningPricePer1M > 0;
+                            <tr>
+                                <td>
+                                    <span class="eg-cell-primary eg-truncate d-block" title="@m.ServiceName" tabindex="0">@m.ServiceName</span>
+                                    <small class="text-muted d-block">@m.ProviderType</small>
+                                </td>
+                                <td>
+                                    <span class="font-monospace eg-truncate" title="@m.ModelName" tabindex="0">@m.ModelName</span>
+                                    @if (usesCat && !isEditing)
+                                    { <span class="badge bg-info ms-1">售价用全局表</span> }
+                                    @if (!string.IsNullOrEmpty(m.UpstreamModel) && m.UpstreamModel != m.ModelName)
+                                    { <small class="text-muted d-block">↳ @m.UpstreamModel</small> }
+                                </td>
+                                @if (isEditing)
+                                {
+                                    var row = m.ModelName;
+                                    var svc = m.ServiceName;
+                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" title="系统售价(留0=用全局表)" aria-label="@RowLabel(row, "售价输入/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("inputPricePer1M"))" @bind="editRow.InputPricePer1M" /></td>
+                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" title="系统售价(留0=用全局表)" aria-label="@RowLabel(row, "售价输出/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("outputPricePer1M"))" @bind="editRow.OutputPricePer1M" /></td>
+                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" title="上游采购进价(留0=按成本倍率)" aria-label="@RowLabel(row, "进价输入/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("upstreamInputPricePer1M"))" @bind="editRow.UpstreamInputPricePer1M" /></td>
+                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" title="上游采购进价(留0=按成本倍率)" aria-label="@RowLabel(row, "进价输出/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("upstreamOutputPricePer1M"))" @bind="editRow.UpstreamOutputPricePer1M" /></td>
+                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" aria-label="@RowLabel(row, "缓存读/1M")" @bind="editRow.CacheReadPricePer1M" /></td>
+                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" aria-label="@RowLabel(row, "缓存写/1M")" @bind="editRow.CacheCreationPricePer1M" /></td>
+                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" aria-label="@RowLabel(row, "推理/1M")" @bind="editRow.ReasoningPricePer1M" /></td>
+                                    <td>
+                                        <div class="d-flex gap-1">
+                                            <input class="form-control form-control-sm" type="number" step="0.001" min="0" title="图片/张" aria-label="@RowLabel(row, "图片/张")" @bind="editRow.PricePerImage" />
+                                            <input class="form-control form-control-sm" type="number" step="0.01" min="0" title="字符/1M" aria-label="@RowLabel(row, "字符/1M")" @bind="editRow.PricePer1MChars" />
+                                            <input class="form-control form-control-sm" type="number" step="0.001" min="0" title="音频/分" aria-label="@RowLabel(row, "音频/分")" @bind="editRow.PricePerAudioMinute" />
+                                        </div>
+                                    </td>
+                                    <td><input class="form-control form-control-sm" type="number" min="0" aria-label="@RowLabel(row, "长文阈值")" aria-invalid="@(rowFieldErrors.ContainsKey("longContextThreshold"))" @bind="editRow.LongContextThreshold" /></td>
+                                    <td>
+                                        <select class="form-select form-select-sm" aria-label="@RowLabel(row, "售价币种")" @bind="editRow.Currency">
+                                            <option value="USD">USD</option>
+                                            <option value="CNY">CNY</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <select class="form-select form-select-sm" aria-label="@RowLabel(row, "进价币种")" @bind="editRow.UpstreamCurrency">
+                                            <option value="">同售价</option>
+                                            <option value="USD">USD</option>
+                                            <option value="CNY">CNY</option>
+                                        </select>
+                                    </td>
+                                    <td><input type="checkbox" class="form-check-input" aria-label="@RowLabel(row, "启用")" @bind="editRow.Enabled" /></td>
+                                    <td class="text-end text-nowrap">
+                                        <button class="btn btn-sm btn-primary me-1" disabled="@saving" @onclick="SaveEdit">保存</button>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingId = 0">取消</button>
+                                        @if (rowFieldErrors.Count > 0)
+                                        {
+                                            <div class="invalid-feedback d-block text-start" role="alert">@(string.Join("；", rowFieldErrors.Values))</div>
+                                        }
+                                    </td>
+                                }
+                                else
+                                {
+                                    <td class="font-monospace">@FormatWithCny(m.InputPricePer1M, m.Currency)</td>
+                                    <td class="font-monospace">@FormatWithCny(m.OutputPricePer1M, m.Currency)</td>
+                                    <td class="font-monospace text-muted">@(hasUpPrice ? FormatWithCny(m.UpstreamInputPricePer1M, string.IsNullOrEmpty(m.UpstreamCurrency) ? m.Currency : m.UpstreamCurrency) : "(按倍率)")</td>
+                                    <td class="font-monospace text-muted">@(hasUpPrice ? FormatWithCny(m.UpstreamOutputPricePer1M, string.IsNullOrEmpty(m.UpstreamCurrency) ? m.Currency : m.UpstreamCurrency) : "(按倍率)")</td>
+                                    <td class="font-monospace small">@m.CacheReadPricePer1M</td>
+                                    <td class="font-monospace small">@m.CacheCreationPricePer1M</td>
+                                    <td class="font-monospace small">@m.ReasoningPricePer1M</td>
+                                    <td class="font-monospace small">@(m.PricePerImage > 0 || m.PricePer1MChars > 0 || m.PricePerAudioMinute > 0 ? $"{m.PricePerImage}/{m.PricePer1MChars}/{m.PricePerAudioMinute}" : "-")</td>
+                                    <td class="font-monospace small">@(m.LongContextThreshold > 0 ? $">{UiFormat.N(m.LongContextThreshold)}" : "-")</td>
+                                    <td><small class="text-muted">@m.Currency</small></td>
+                                    <td><small class="text-muted">@(string.IsNullOrEmpty(m.UpstreamCurrency) ? "同售价" : m.UpstreamCurrency)</small></td>
+                                    <td>@if (m.Enabled) { <span class="badge bg-success">✓</span> } else { <span class="badge bg-secondary">停</span> }</td>
+                                    <td class="text-end">
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => StartEdit(m)">改价</button>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+}
+
+@if (showImport)
+{
+    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="importModalTitle"
+         @ref="importModalRef" @onkeydown="OnImportModalKey" @onclick="OnImportBackdropClick">
+        <div class="modal-dialog modal-lg" @onclick:stopPropagation="true">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="importModalTitle" data-dialog-title>导入 LiteLLM 价格表 JSON</h5>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseImport"><Icon Name="x" Size="14" /></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted">粘贴 <code>model_prices_and_context_window.json</code> 内容，自动转换 USD/token → USD/1M tokens 并识别 200K 长上下文倍率。</p>
+                    <label class="form-label" for="litellmJson">价格表 JSON 内容<span class="eg-req">*</span></label>
+                    <textarea id="litellmJson" class="form-control font-monospace @(importFieldErrors.ContainsKey("json") ? "is-invalid" : "")" rows="10" aria-describedby="litellmJsonError" aria-invalid="@(importFieldErrors.ContainsKey("json"))" required @bind="litellmJson" placeholder='{"gpt-4o":{"input_cost_per_token":0.0000025,"output_cost_per_token":0.00001}}'></textarea>
+                    @if (importFieldErrors.TryGetValue("json", out var jsonErr)) { <div class="invalid-feedback d-block" id="litellmJsonError">@jsonErr</div> }
+                    <div class="form-check mt-2">
+                        <InputCheckbox id="impOw" @bind-Value="importOverwrite" />
+                        <label class="form-check-label small" for="impOw">覆盖已有同名模型价格</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @onclick="CloseImport">取消</button>
+                    <button class="btn btn-primary" disabled="@saving" @onclick="ImportLiteLlm">开始导入</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string tab = "catalog";
+
+    // --- 对话框辅助 ---
+    private ElementReference importModalRef;
+
+    // ElementReference 只有在组件渲染完成后才会被填充，所以在 Open* 里直接调用 egDialogOpen
+    // 会拿到尚未解析的引用而静默失效。这里先记下待聚焦的对话框，渲染完成后再把焦点移入。
+    private string? pendingDialog;   // key of the dialog to focus once it has rendered
+
+    // 渲染完成后才能拿到有效的元素引用；这里按待聚焦的弹窗取对应引用。
+    private ElementReference DialogRef(string key) => importModalRef;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (pendingDialog is { } root)
+        {
+            pendingDialog = null;   // 先清空，避免渲染异常时反复重试
+            try { await JS.InvokeVoidAsync("egDialogOpen", DialogRef(root)); }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private async Task DialogClose()
+    {
+        try { await JS.InvokeVoidAsync("egDialogClose"); }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+    }
+
+    // Esc 关闭；Tab 交给 eg.js 在对话框内循环，避免焦点跑到遮罩后面的页面上。
+    private Task OnImportModalKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") return CloseImport();
+        if (e.Key == "Tab") return TrapTab(importModalRef, e.ShiftKey);
+        return Task.CompletedTask;
+    }
+
+    private async Task TrapTab(ElementReference root, bool shiftKey)
+    {
+        try { await JS.InvokeVoidAsync("egDialogTrap", root, new { shiftKey }); }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+    }
+
+    // 背景点击：根节点绑定关闭；对话框容器用 @onclick:stopPropagation 吞掉内部点击。
+    private Task OnImportBackdropClick() => CloseImport();
+
+    private async Task CloseImport()
+    {
+        if (saving) return;
+        showImport = false;
+        await DialogClose();
+    }
+
+    private void OpenImport()
+    {
+        importFieldErrors.Clear();
+        showImport = true;
+        pendingDialog = "import";
+    }
+
+    // 行内表格输入框的无障碍名称：由「服务 / 模型名 + 列名」组成。
+    private static string RowLabel(string model, string column) => $"{model} {column}";
+
+    private List<PricingRow>? models;
+    private List<ModelPriceEntity>? catalog;
+    private string search = "";
+    private string catSearch = "";
+    private string serviceFilter = "";
+    private int editingId;
+    private PricingRow editRow = new();
+    private bool saving;
+
+    // 各表单各自的字段错误：价目表单、服务商模型行、导入对话框。
+    private Dictionary<string, string> catFieldErrors = new();
+    private Dictionary<string, string> rowFieldErrors = new();
+    private Dictionary<string, string> importFieldErrors = new();
+
+    private string catModel = "";
+    private string catCurrency = "USD";
+    private decimal catIn;
+    private decimal catOut;
+    private decimal catCacheRead;
+    private decimal catCacheCreate;
+    private decimal catReason;
+    private decimal catPerImg;
+    private decimal catPer1MChars;
+    private decimal catPerAudMin;
+    private int catLcThreshold;
+    private decimal catLcIn = 1.0m;
+    private decimal catLcOut = 1.0m;
+
+    private bool showImport;
+    private string litellmJson = "";
+    private bool importOverwrite = true;
+
+    private List<string> ServiceNames =>
+        (models ?? new()).Select(m => m.ServiceName).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
+
+    private List<ModelPriceEntity> FilteredCatalog =>
+        (catalog ?? new()).Where(c => string.IsNullOrWhiteSpace(catSearch) || c.ModelName.Contains(catSearch, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private List<PricingRow> Filtered =>
+        (models ?? new()).Where(m =>
+            (string.IsNullOrWhiteSpace(serviceFilter) || m.ServiceName.Equals(serviceFilter, StringComparison.OrdinalIgnoreCase)) &&
+            (string.IsNullOrWhiteSpace(search)
+             || m.ModelName.Contains(search, StringComparison.OrdinalIgnoreCase)
+             || m.ServiceName.Contains(search, StringComparison.OrdinalIgnoreCase)
+             || m.UpstreamModel.Contains(search, StringComparison.OrdinalIgnoreCase))
+        ).ToList();
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try { catalog = await Http.GetFromJsonAsync<List<ModelPriceEntity>>("/admin/pricing-catalog"); } catch { catalog = new(); }
+        try { models = await Http.GetFromJsonAsync<List<PricingRow>>("/admin/models"); } catch { models = new(); }
+    }
+
+    private string FormatWithCny(decimal price, string? currency)
+    {
+        if (price <= 0) return "0";
+        var cny = BillingPrecision.ConvertCurrencyAmount(price, currency, Settings.UsdToCnyRate);
+        return string.Equals(currency, "USD", StringComparison.OrdinalIgnoreCase)
+            ? $"${price:0.##} (¥{cny:0.##})"
+            : $"¥{price:0.##}";
+    }
+
+    private void FillCatalogForm(ModelPriceEntity c)
+    {
+        catModel = c.ModelName; catCurrency = c.Currency;
+        catIn = c.InputPricePer1M; catOut = c.OutputPricePer1M;
+        catCacheRead = c.CacheReadPricePer1M; catCacheCreate = c.CacheCreationPricePer1M; catReason = c.ReasoningPricePer1M;
+        catPerImg = c.PricePerImage; catPer1MChars = c.PricePer1MChars; catPerAudMin = c.PricePerAudioMinute;
+        catLcThreshold = c.LongContextThreshold; catLcIn = c.LongContextInputMultiplier; catLcOut = c.LongContextOutputMultiplier;
+    }
+
+    private async Task AddCatalog()
+    {
+        catFieldErrors.Clear();
+        if (string.IsNullOrWhiteSpace(catModel))
+        {
+            catFieldErrors["modelName"] = "模型名称不能为空";
+            return;
+        }
+        saving = true;
+        try { await AddCatalogCore(); }
+        finally { saving = false; }
+    }
+
+    private async Task AddCatalogCore()
+    {
+        var resp = await Http.PostAsJsonAsync("/admin/pricing-catalog", new ModelPriceEntity
+        {
+            ModelName = catModel.Trim(), Currency = catCurrency,
+            InputPricePer1M = catIn, OutputPricePer1M = catOut,
+            CacheReadPricePer1M = catCacheRead, CacheCreationPricePer1M = catCacheCreate, ReasoningPricePer1M = catReason,
+            PricePerImage = catPerImg, PricePer1MChars = catPer1MChars, PricePerAudioMinute = catPerAudMin,
+            LongContextThreshold = catLcThreshold, LongContextInputMultiplier = catLcIn, LongContextOutputMultiplier = catLcOut,
+        });
+        if (resp.IsSuccessStatusCode) { Toasts.Ok("已保存到全局价目表"); await LoadAsync(); }
+        else if (!await ShowFieldErrors(resp, catFieldErrors)) await ToastError(resp);
+    }
+
+    private async Task DeleteCatalog(int id)
+    {
+        var resp = await Http.DeleteAsync($"/admin/pricing-catalog/{id}");
+        if (resp.IsSuccessStatusCode) { Toasts.Ok("已删除"); await LoadAsync(); }
+        else await ToastError(resp);
+    }
+
+    private async Task ImportLiteLlm()
+    {
+        saving = true;
+        try
+        {
+            var resp = await Http.PostAsJsonAsync("/admin/pricing-catalog/import-litellm", new { json = litellmJson, overwrite = importOverwrite });
+            if (resp.IsSuccessStatusCode)
+            {
+                var r = await resp.Content.ReadFromJsonAsync<ImportResp>();
+                showImport = false;
+                await DialogClose();
+                Toasts.Ok($"导入完成：新增 {r?.added} · 更新 {r?.updated} · 跳过 {r?.skipped}");
+                await LoadAsync();
+            }
+            else if (!await ShowFieldErrors(resp, importFieldErrors)) await ToastError(resp);
+        }
+        finally { saving = false; }
+    }
+
+    private void StartEdit(PricingRow m)
+    {
+        editingId = m.Id;
+        editRow = new PricingRow
+        {
+            Id = m.Id, ServiceId = m.ServiceId, ServiceName = m.ServiceName, ProviderType = m.ProviderType,
+            ModelName = m.ModelName, UpstreamModel = m.UpstreamModel, Aliases = m.Aliases, Enabled = m.Enabled,
+            SupportsVision = m.SupportsVision, SupportsTools = m.SupportsTools, SupportsReasoning = m.SupportsReasoning, SupportsEmbeddings = m.SupportsEmbeddings,
+            SupportsRerank = m.SupportsRerank, SupportsImageGen = m.SupportsImageGen, SupportsAudio = m.SupportsAudio,
+            InputPricePer1M = m.InputPricePer1M, OutputPricePer1M = m.OutputPricePer1M,
+            CacheReadPricePer1M = m.CacheReadPricePer1M, CacheCreationPricePer1M = m.CacheCreationPricePer1M, ReasoningPricePer1M = m.ReasoningPricePer1M,
+            PricePerImage = m.PricePerImage, PricePer1MChars = m.PricePer1MChars, PricePerAudioMinute = m.PricePerAudioMinute,
+            LongContextThreshold = m.LongContextThreshold, LongContextInputMultiplier = m.LongContextInputMultiplier, LongContextOutputMultiplier = m.LongContextOutputMultiplier,
+            Currency = m.Currency,
+            UpstreamCurrency = m.UpstreamCurrency,
+            UpstreamInputPricePer1M = m.UpstreamInputPricePer1M,
+            UpstreamOutputPricePer1M = m.UpstreamOutputPricePer1M,
+            UpstreamCacheReadPricePer1M = m.UpstreamCacheReadPricePer1M,
+            UpstreamCacheCreationPricePer1M = m.UpstreamCacheCreationPricePer1M,
+            UpstreamReasoningPricePer1M = m.UpstreamReasoningPricePer1M,
+        };
+    }
+
+    private async Task SaveEdit()
+    {
+        saving = true; rowFieldErrors.Clear();
+        try
+        {
+            var resp = await Http.PutAsJsonAsync($"/admin/models/{editRow.Id}", new ModelEntity
+            {
+                Id = editRow.Id, ServiceId = editRow.ServiceId, ModelName = editRow.ModelName, UpstreamModel = editRow.UpstreamModel,
+                Aliases = editRow.Aliases, Enabled = editRow.Enabled,
+                SupportsVision = editRow.SupportsVision, SupportsTools = editRow.SupportsTools,
+                SupportsReasoning = editRow.SupportsReasoning, SupportsEmbeddings = editRow.SupportsEmbeddings,
+                SupportsRerank = editRow.SupportsRerank, SupportsImageGen = editRow.SupportsImageGen, SupportsAudio = editRow.SupportsAudio,
+                InputPricePer1M = editRow.InputPricePer1M, OutputPricePer1M = editRow.OutputPricePer1M,
+                CacheReadPricePer1M = editRow.CacheReadPricePer1M, CacheCreationPricePer1M = editRow.CacheCreationPricePer1M, ReasoningPricePer1M = editRow.ReasoningPricePer1M,
+                PricePerImage = editRow.PricePerImage, PricePer1MChars = editRow.PricePer1MChars, PricePerAudioMinute = editRow.PricePerAudioMinute,
+                LongContextThreshold = editRow.LongContextThreshold, LongContextInputMultiplier = editRow.LongContextInputMultiplier, LongContextOutputMultiplier = editRow.LongContextOutputMultiplier,
+                Currency = editRow.Currency,
+                UpstreamCurrency = editRow.UpstreamCurrency,
+                UpstreamInputPricePer1M = editRow.UpstreamInputPricePer1M,
+                UpstreamOutputPricePer1M = editRow.UpstreamOutputPricePer1M,
+                UpstreamCacheReadPricePer1M = editRow.UpstreamCacheReadPricePer1M,
+                UpstreamCacheCreationPricePer1M = editRow.UpstreamCacheCreationPricePer1M,
+                UpstreamReasoningPricePer1M = editRow.UpstreamReasoningPricePer1M,
+            });
+            if (resp.IsSuccessStatusCode) { editingId = 0; Toasts.Ok("模型价格已保存"); await LoadAsync(); }
+            else if (!await ShowFieldErrors(resp, rowFieldErrors)) await ToastError(resp);
+        }
+        finally { saving = false; }
+    }
+
+    // 解析 {errors:{field:message}} 的 400 响应；已处理返回 true。
+    private async Task<bool> ShowFieldErrors(HttpResponseMessage resp, Dictionary<string, string> target)
+    {
+        if ((int)resp.StatusCode != 400) return false;
+        try
+        {
+            var body = await resp.Content.ReadFromJsonAsync<ValidationBody>();
+            if (body?.errors is { Count: > 0 })
+            {
+                foreach (var kv in body.errors) target[kv.Key] = kv.Value;
+                return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    // 非字段错误：优先显示服务端 message/title/error 文本，避免弹出原始 JSON。
+    private async Task ToastError(HttpResponseMessage resp)
+    {
+        var fallback = $"请求失败（HTTP {(int)resp.StatusCode}）";
+        string text = fallback;
+        try
+        {
+            var raw = await resp.Content.ReadAsStringAsync();
+            using var doc = System.Text.Json.JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            foreach (var key in new[] { "message", "title", "error" })
+            {
+                if (root.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && root.TryGetProperty(key, out var v)
+                    && v.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(v.GetString()))
+                {
+                    text = v.GetString()!;
+                    break;
+                }
+            }
+        }
+        catch { text = fallback; }
+        Toasts.Error(text);
+    }
+
+    private class ValidationBody { public Dictionary<string, string>? errors { get; set; } }
+    private class ImportResp { public int added { get; set; } public int updated { get; set; } public int skipped { get; set; } }
+
+    private class PricingRow
+    {
+        public int Id { get; set; }
+        public int ServiceId { get; set; }
+        public string ServiceName { get; set; } = "";
+        public string ProviderType { get; set; } = "";
+        public bool ServiceEnabled { get; set; }
+        public string ModelName { get; set; } = "";
+        public string UpstreamModel { get; set; } = "";
+        public string Aliases { get; set; } = "";
+        public bool Enabled { get; set; }
+        public bool SupportsVision { get; set; }
+        public bool SupportsTools { get; set; }
+        public bool SupportsReasoning { get; set; }
+        public bool SupportsEmbeddings { get; set; }
+        public bool SupportsRerank { get; set; }
+        public bool SupportsImageGen { get; set; }
+        public bool SupportsAudio { get; set; }
+        public decimal InputPricePer1M { get; set; }
+        public decimal OutputPricePer1M { get; set; }
+        public decimal CacheReadPricePer1M { get; set; }
+        public decimal CacheCreationPricePer1M { get; set; }
+        public decimal ReasoningPricePer1M { get; set; }
+        public decimal PricePerImage { get; set; }
+        public decimal PricePer1MChars { get; set; }
+        public decimal PricePerAudioMinute { get; set; }
+        public int LongContextThreshold { get; set; }
+        public decimal LongContextInputMultiplier { get; set; } = 1.0m;
+        public decimal LongContextOutputMultiplier { get; set; } = 1.0m;
+        public string Currency { get; set; } = "USD";
+        public string UpstreamCurrency { get; set; } = "";
+        public decimal UpstreamInputPricePer1M { get; set; }
+        public decimal UpstreamOutputPricePer1M { get; set; }
+        public decimal UpstreamCacheReadPricePer1M { get; set; }
+        public decimal UpstreamCacheCreationPricePer1M { get; set; }
+        public decimal UpstreamReasoningPricePer1M { get; set; }
+    }
+}

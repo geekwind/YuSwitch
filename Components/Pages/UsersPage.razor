@@ -1,0 +1,736 @@
+@page "/users"
+@inject HttpClient Http
+@inject AppSettingsService Settings
+@inject ToastService Toasts
+@inject IJSRuntime JS
+@using YuSwitch.Services
+
+<PageTitle>用户与计费</PageTitle>
+
+<div class="eg-pagehead">
+    <div>
+        <h1 class="eg-title">用户与计费</h1>
+        <p class="eg-sub">管理用户余额（人民币元 ¥，内部 10 位小数精确计量，支持美元换算 1 USD = ¥@Settings.UsdToCnyRate）、充值流水与订阅套餐</p>
+    </div>
+    <button class="btn btn-primary" @onclick="OpenCreate"><Icon Name="plus" Size="14" /> 新建用户</button>
+</div>
+
+@if (users is not null)
+{
+    var totalBal = users.Sum(u => u.Balance);
+    var totalSpent = users.Sum(u => u.TotalSpent);
+    <div class="eg-statbar mb-4">
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">用户总数</div>
+            <div class="eg-statcell-value">@UiFormat.N(users.Count)</div>
+            <div class="eg-statcell-sub">活跃 @UiFormat.N(users.Count(u => u.Enabled && u.Status == "active"))</div>
+        </div>
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">账户总余额</div>
+            <div class="eg-statcell-value">@UiFormat.Yuan(totalBal)</div>
+            <div class="eg-statcell-sub">约 @UiFormat.Usd(totalBal, Settings.UsdToCnyRate) USD</div>
+        </div>
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">累计消费</div>
+            <div class="eg-statcell-value">@UiFormat.Yuan(totalSpent)</div>
+            <div class="eg-statcell-sub">约 @UiFormat.Usd(totalSpent, Settings.UsdToCnyRate) USD</div>
+        </div>
+        <div class="eg-statcell">
+            <div class="eg-statcell-label">已绑定 Key / 订阅</div>
+            <div class="eg-statcell-value">@UiFormat.N(users.Sum(u => u.ApiKeyCount)) / @UiFormat.N(users.Sum(u => u.ActiveSubCount))</div>
+        </div>
+    </div>
+}
+
+@if (users is null)
+{
+    <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+}
+else if (users.Count == 0)
+{
+    <div class="alert alert-info">暂无用户。点击右上角「新建用户」创建计费账户，并在 API Key 页面绑定到对应 Key。</div>
+}
+else
+{
+    <div class="eg-gtable user-table">
+        <div class="eg-gthead">
+            <span>ID</span><span>邮箱 / 用户名</span><span>可用余额</span><span>累计消费</span><span>Keys/订阅</span><span>状态</span><span class="text-end">操作</span>
+        </div>
+        @foreach (var u in users)
+        {
+            <div class="eg-grow">
+                <span class="eg-mono-dim">@u.Id</span>
+                <span class="user-identity">
+                    <span class="user-email" title="@u.Email">
+                        @u.Email
+                        @if (u.Role == "admin") { <span class="badge bg-primary ms-1">管理员</span> }
+                    </span>
+                    <span class="user-name">@u.Username</span>
+                </span>
+                <span class="eg-mono-dim" title="精确值：@UiFormat.Yuan(u.Balance, 10, 10)">
+                    <strong>@UiFormat.Yuan(u.Balance)</strong>
+                    <small class="text-muted ms-1">(@UiFormat.Usd(u.Balance, Settings.UsdToCnyRate))</small>
+                </span>
+                <span class="eg-mono-dim" title="精确值：@UiFormat.Yuan(u.TotalSpent, 10, 10)">
+                    @UiFormat.Yuan(u.TotalSpent)
+                    <small class="text-muted ms-1">(@UiFormat.Usd(u.TotalSpent, Settings.UsdToCnyRate))</small>
+                </span>
+                <span class="eg-mono-dim">@u.ApiKeyCount / @u.ActiveSubCount</span>
+                <span>
+                    @if (u.Enabled && u.Status == "active")
+                    { <span class="badge bg-success">正常</span> }
+                    else if (!u.Enabled)
+                    { <span class="badge bg-secondary">已停用</span> }
+                    else
+                    { <span class="badge bg-warning text-dark">@u.Status</span> }
+                </span>
+                <span class="user-actions">
+                    <button class="btn btn-sm btn-secondary" @onclick="() => OpenAdjust(u)">充值/调账</button>
+                    <button class="btn btn-sm btn-secondary" @onclick="() => OpenSubs(u)">订阅</button>
+                    <button class="btn btn-sm btn-secondary" @onclick="() => OpenLedger(u)">流水</button>
+                    <button class="btn btn-sm btn-secondary" @onclick="() => OpenEdit(u)">编辑</button>
+                </span>
+            </div>
+        }
+    </div>
+}
+
+@if (showCreate)
+{
+    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="userCreateTitle"
+         @ref="createModalRef" @onkeydown="OnCreateModalKey" @onclick="OnCreateBackdropClick">
+        <div class="modal-dialog" @onclick:stopPropagation="true">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="userCreateTitle" data-dialog-title>新建用户</h5>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseCreate"><Icon Name="x" Size="14" /></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="cEmail">邮箱<span class="eg-req">*</span></label>
+                        <input id="cEmail" class="form-control @(fieldErrors.ContainsKey("email") ? "is-invalid" : "")" aria-describedby="cEmailError" aria-invalid="@(fieldErrors.ContainsKey("email"))" placeholder="user@example.com" required @bind="createEmail" />
+                        @if (fieldErrors.TryGetValue("email", out var emErr)) { <div class="invalid-feedback d-block" id="cEmailError">@emErr</div> }
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="cUsername">用户名（留空取邮箱前缀）</label>
+                        <input id="cUsername" class="form-control" @bind="createUsername" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="cPassword">登录密码（至少 6 位）<span class="eg-req">*</span></label>
+                        <input id="cPassword" class="form-control @(fieldErrors.ContainsKey("password") ? "is-invalid" : "")" aria-describedby="cPasswordError" aria-invalid="@(fieldErrors.ContainsKey("password"))" type="password" required @bind="createPassword" />
+                        @if (fieldErrors.TryGetValue("password", out var pwErr)) { <div class="invalid-feedback d-block" id="cPasswordError">@pwErr</div> }
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="cRole">角色</label>
+                        <select id="cRole" class="form-select @(fieldErrors.ContainsKey("role") ? "is-invalid" : "")" aria-describedby="cRoleError" aria-invalid="@(fieldErrors.ContainsKey("role"))" @bind="createRole">
+                            <option value="user">user（普通用户）</option>
+                            <option value="admin">admin（管理员，可登录控制台）</option>
+                        </select>
+                        @if (fieldErrors.TryGetValue("role", out var roleErr)) { <div class="invalid-feedback d-block" id="cRoleError">@roleErr</div> }
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="cInitBalance">初始余额（人民币 ¥）</label>
+                        <input id="cInitBalance" class="form-control @(fieldErrors.ContainsKey("initialBalanceCents") ? "is-invalid" : "")" aria-describedby="cInitBalanceError" aria-invalid="@(fieldErrors.ContainsKey("initialBalanceCents"))" type="number" step="0.01" min="0" @bind="createInitialYuan" />
+                        @if (fieldErrors.TryGetValue("initialBalanceCents", out var ibErr)) { <div class="invalid-feedback d-block" id="cInitBalanceError">@ibErr</div> }
+                        else { <small class="text-muted">约 @UiFormat.Usd(BillingPrecision.ToAtomicCny(createInitialYuan), Settings.UsdToCnyRate) USD</small> }
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @onclick="CloseCreate">取消</button>
+                    <button class="btn btn-primary" @onclick="CreateUser" disabled="@saving">创建</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showEdit && editingUser is not null)
+{
+    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="userEditTitle"
+         @ref="editModalRef" @onkeydown="OnEditModalKey" @onclick="OnEditBackdropClick">
+        <div class="modal-dialog" @onclick:stopPropagation="true">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="userEditTitle" data-dialog-title>编辑用户 #@editingUser.Id (@editingUser.Email)</h5>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseEdit"><Icon Name="x" Size="14" /></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="eUsername">用户名</label>
+                        <input id="eUsername" class="form-control @(fieldErrors.ContainsKey("username") ? "is-invalid" : "")" aria-describedby="eUsernameError" aria-invalid="@(fieldErrors.ContainsKey("username"))" @bind="editUsername" />
+                        @if (fieldErrors.TryGetValue("username", out var unErr)) { <div class="invalid-feedback d-block" id="eUsernameError">@unErr</div> }
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="eRole">角色</label>
+                        <select id="eRole" class="form-select @(fieldErrors.ContainsKey("role") ? "is-invalid" : "")" aria-describedby="eRoleError" aria-invalid="@(fieldErrors.ContainsKey("role"))" @bind="editRole">
+                            <option value="user">user（普通用户）</option>
+                            <option value="admin">admin（管理员，可登录控制台）</option>
+                        </select>
+                        @if (fieldErrors.TryGetValue("role", out var editRoleErr)) { <div class="invalid-feedback d-block" id="eRoleError">@editRoleErr</div> }
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="eStatus">账户状态</label>
+                        <select id="eStatus" class="form-select @(fieldErrors.ContainsKey("status") ? "is-invalid" : "")" aria-describedby="eStatusError" aria-invalid="@(fieldErrors.ContainsKey("status"))" @bind="editStatus">
+                            <option value="active">active（正常）</option>
+                            <option value="suspended">suspended（暂停）</option>
+                            <option value="disabled">disabled（禁用）</option>
+                        </select>
+                        @if (fieldErrors.TryGetValue("status", out var stErr)) { <div class="invalid-feedback d-block" id="eStatusError">@stErr</div> }
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="ePassword">重置密码（留空不改，修改需 ≥ 6 位）</label>
+                        <input id="ePassword" class="form-control @(fieldErrors.ContainsKey("password") ? "is-invalid" : "")" aria-describedby="ePasswordError" aria-invalid="@(fieldErrors.ContainsKey("password"))" type="password" @bind="editPassword" />
+                        @if (fieldErrors.TryGetValue("password", out var pwErr2)) { <div class="invalid-feedback d-block" id="ePasswordError">@pwErr2</div> }
+                    </div>
+                    <div class="form-check">
+                        <InputCheckbox id="userEn" @bind-Value="editEnabled" />
+                        <label class="form-check-label" for="userEn">启用账户</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @onclick="CloseEdit">取消</button>
+                    <button class="btn btn-primary" @onclick="SaveUserEdit" disabled="@saving">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showAdjust && adjustTarget is not null)
+{
+    var previewAtomic = BillingPrecision.ToAtomicCny(BillingPrecision.ConvertCurrencyAmount(adjustAmount, adjustCurrency, Settings.UsdToCnyRate));
+    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="userAdjustTitle"
+         @ref="adjustModalRef" @onkeydown="OnAdjustModalKey" @onclick="OnAdjustBackdropClick">
+        <div class="modal-dialog" @onclick:stopPropagation="true">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="userAdjustTitle" data-dialog-title>充值 / 调账 — @adjustTarget.Email</h5>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseAdjust"><Icon Name="x" Size="14" /></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-light border py-2 small mb-3">
+                        当前余额：<strong>@UiFormat.Yuan(adjustTarget.Balance, 2, 10)</strong>（约 @UiFormat.Usd(adjustTarget.Balance, Settings.UsdToCnyRate) USD）
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-8">
+                            <label class="form-label" for="adjAmount">变动金额（正数=充值，负数=扣减）<span class="eg-req">*</span></label>
+                            <input id="adjAmount" class="form-control @(fieldErrors.ContainsKey("amountCents") ? "is-invalid" : "")" aria-describedby="adjAmountError" aria-invalid="@(fieldErrors.ContainsKey("amountCents"))" type="number" step="0.01" required @bind="adjustAmount" />
+                            @if (fieldErrors.TryGetValue("amountCents", out var aErr)) { <div class="invalid-feedback d-block" id="adjAmountError">@aErr</div> }
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label" for="adjCurrency">入账币种</label>
+                            <select id="adjCurrency" class="form-select" @bind="adjustCurrency">
+                                <option value="CNY">CNY (¥)</option>
+                                <option value="USD">USD ($)</option>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <small class="text-muted">折合人民币入账：<strong>@UiFormat.Yuan(previewAtomic, 2, 6)</strong>（汇率 1 USD = ¥@Settings.UsdToCnyRate）</small>
+                        </div>
+                        <div class="col-12 d-flex gap-2 mt-1">
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => adjustAmount += 10">+10</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => adjustAmount += 50">+50</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => adjustAmount += 100">+100</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => adjustAmount += 500">+500</button>
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="adjKind">账本类型</label>
+                        <select id="adjKind" class="form-select @(fieldErrors.ContainsKey("kind") ? "is-invalid" : "")" aria-describedby="adjKindError" aria-invalid="@(fieldErrors.ContainsKey("kind"))" @bind="adjustKind">
+                            <option value="recharge">recharge（充值）</option>
+                            <option value="grant">grant（赠送/配额）</option>
+                            <option value="adjustment">adjustment（人工调账）</option>
+                            <option value="refund">refund（退款返还）</option>
+                        </select>
+                        @if (fieldErrors.TryGetValue("kind", out var kindErr)) { <div class="invalid-feedback d-block" id="adjKindError">@kindErr</div> }
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="adjReference">参考单号（可选）</label>
+                        <input id="adjReference" class="form-control" placeholder="例如 order-20261225-001" @bind="adjustReference" />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="adjNote">备注（可选）</label>
+                        <input id="adjNote" class="form-control" placeholder="后台人工充值" @bind="adjustNote" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @onclick="CloseAdjust">取消</button>
+                    <button class="btn btn-primary" @onclick="SubmitAdjust" disabled="@saving">确认入账</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showSubs && subUser is not null)
+{
+    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="userSubsTitle"
+         @ref="subsModalRef" @onkeydown="OnSubsModalKey" @onclick="OnSubsBackdropClick">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable" @onclick:stopPropagation="true">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="userSubsTitle" data-dialog-title>订阅管理 — @subUser.Email</h5>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseSubs"><Icon Name="x" Size="14" /></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2 mb-3 align-items-end">
+                        <div class="col-md-4">
+                            <label class="form-label small" for="asGroup">订阅分组<span class="eg-req">*</span></label>
+                            <select id="asGroup" class="form-select form-select-sm @(fieldErrors.ContainsKey("groupId") ? "is-invalid" : "")" aria-describedby="asGroupError" aria-invalid="@(fieldErrors.ContainsKey("groupId"))" required @bind="assignGroupId">
+                                <option value="0">请选择订阅分组</option>
+                                @foreach (var g in subGroups)
+                                { <option value="@g.Id">@g.Name</option> }
+                            </select>
+                            @if (fieldErrors.TryGetValue("groupId", out var asgErr)) { <div class="invalid-feedback d-block" id="asGroupError">@asgErr</div> }
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small" for="asDays">有效天数</label>
+                            <input id="asDays" class="form-control form-control-sm" type="number" min="1" @bind="assignDays" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small" for="asNotes">备注</label>
+                            <input id="asNotes" class="form-control form-control-sm" placeholder="管理员开通/续期" @bind="assignNotes" />
+                        </div>
+                        <div class="col-md-2">
+                            <button class="btn btn-sm btn-primary w-100" @onclick="AssignSub">开通 / 续期</button>
+                        </div>
+                    </div>
+
+                    @if (userSubs is null)
+                    {
+                        <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+                    }
+                    else if (userSubs.Count == 0)
+                    {
+                        <p class="text-muted text-center my-4">该用户暂无订阅记录</p>
+                    }
+                    else
+                    {
+                        <table class="table table-sm align-middle">
+                            <thead>
+                                <tr><th>分组</th><th>状态</th><th>日用量 / 上限</th><th>周用量 / 上限</th><th>月用量 / 上限</th><th>到期时间</th><th class="text-end">操作</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var s in userSubs)
+                                {
+                                    <tr>
+                                        <td>@s.GroupName</td>
+                                        <td><span class="badge @(s.EffectiveStatus == "active" ? "bg-success" : "bg-secondary")">@s.EffectiveStatus</span></td>
+                                        <td class="font-monospace small">@UiFormat.Yuan(s.DailyUsage, 2, 4) / @(s.DailyLimitCny is { } dl ? UiFormat.Yuan(dl) : "不限")</td>
+                                        <td class="font-monospace small">@UiFormat.Yuan(s.WeeklyUsage, 2, 4) / @(s.WeeklyLimitCny is { } wl ? UiFormat.Yuan(wl) : "不限")</td>
+                                        <td class="font-monospace small">@UiFormat.Yuan(s.MonthlyUsage, 2, 4) / @(s.MonthlyLimitCny is { } ml ? UiFormat.Yuan(ml) : "不限")</td>
+                                        <td class="font-monospace small">@s.ExpiresAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
+                                        <td class="text-end text-nowrap">
+                                            <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => ResetSub(s.Id)">重置用量</button>
+                                            @if (s.Status == "active")
+                                            { <button class="btn btn-sm btn-secondary" @onclick='() => SetSubStatus(s.Id, "suspended")'>暂停</button> }
+                                            else
+                                            { <button class="btn btn-sm btn-secondary" @onclick='() => SetSubStatus(s.Id, "active")'>恢复</button> }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (showLedger && ledgerUser is not null)
+{
+    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="userLedgerTitle"
+         @ref="ledgerModalRef" @onkeydown="OnLedgerModalKey" @onclick="OnLedgerBackdropClick">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable" @onclick:stopPropagation="true">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="userLedgerTitle" data-dialog-title>余额流水 — @ledgerUser.Email</h5>
+                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseLedger"><Icon Name="x" Size="14" /></button>
+                </div>
+                <div class="modal-body">
+                    <div class="d-flex gap-4 mb-3 small">
+                        <span><strong>当前余额：</strong>@UiFormat.Yuan(ledgerUser.Balance, 2, 10) (@UiFormat.Usd(ledgerUser.Balance, Settings.UsdToCnyRate))</span>
+                        <span><strong>累计消费：</strong>@UiFormat.Yuan(ledgerUser.TotalSpent, 2, 10) (@UiFormat.Usd(ledgerUser.TotalSpent, Settings.UsdToCnyRate))</span>
+                    </div>
+                    @if (ledgerEntries is null)
+                    {
+                        <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+                    }
+                    else if (ledgerEntries.Count == 0)
+                    {
+                        <p class="text-muted text-center my-4">暂无流水记录</p>
+                    }
+                    else
+                    {
+                        <table class="table table-sm align-middle">
+                            <thead>
+                                <tr><th>时间</th><th>类型</th><th class="text-end">变动 (¥)</th><th>参考</th><th>备注</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var e in ledgerEntries)
+                                {
+                                    <tr>
+                                        <td class="text-nowrap"><small class="text-muted">@e.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</small></td>
+                                        <td><span class="badge bg-secondary">@e.Kind</span></td>
+                                        <td class="text-end font-monospace @(e.AmountCents > 0 ? "text-success" : e.AmountCents < 0 ? "text-danger" : "")" title="@UiFormat.Yuan(e.AmountCents, 10, 10)">
+                                            @(e.AmountCents > 0 ? "+" : "")@UiFormat.Yuan(e.AmountCents, 2, 8)
+                                        </td>
+                                        <td><small class="font-monospace text-muted">@e.Reference</small></td>
+                                        <td><small>@e.Note</small></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @onclick="CloseLedger">关闭</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<AdminUserDto>? users;
+
+    // --- 对话框辅助：焦点移入/移出、Esc 与遮罩关闭 ---
+    private ElementReference createModalRef, editModalRef, adjustModalRef, subsModalRef, ledgerModalRef;
+
+    // ElementReference 只有在组件渲染完成后才会被填充，所以在 Open* 里直接调用 egDialogOpen
+    // 会拿到尚未解析的引用而静默失效。这里先记下待聚焦的对话框，渲染完成后再把焦点移入。
+    private string? pendingDialog;   // key of the dialog to focus once it has rendered
+
+    // 渲染完成后才能拿到有效的元素引用；这里按待聚焦的弹窗取对应引用。
+    private ElementReference DialogRef(string key) => key switch
+    {
+        "create" => createModalRef, "edit" => editModalRef, "adjust" => adjustModalRef,
+        "subs" => subsModalRef, _ => ledgerModalRef,
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (pendingDialog is { } root)
+        {
+            pendingDialog = null;   // 先清空，避免渲染异常时反复重试
+            try { await JS.InvokeVoidAsync("egDialogOpen", DialogRef(root)); }
+            catch (JSException) { }
+            catch (JSDisconnectedException) { }
+        }
+    }
+
+    private async Task DialogClose()
+    {
+        try { await JS.InvokeVoidAsync("egDialogClose"); }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+    }
+
+    private Task OnCreateModalKey(KeyboardEventArgs e) => OnDialogKey(e, createModalRef, CloseCreate);
+    private Task OnEditModalKey(KeyboardEventArgs e) => OnDialogKey(e, editModalRef, CloseEdit);
+    private Task OnAdjustModalKey(KeyboardEventArgs e) => OnDialogKey(e, adjustModalRef, CloseAdjust);
+    private Task OnSubsModalKey(KeyboardEventArgs e) => OnDialogKey(e, subsModalRef, CloseSubs);
+    private Task OnLedgerModalKey(KeyboardEventArgs e) => OnDialogKey(e, ledgerModalRef, CloseLedger);
+
+    // Esc 关闭；Tab 交给 eg.js 在对话框内循环，避免焦点跑到遮罩后面的页面上。
+    private Task OnDialogKey(KeyboardEventArgs e, ElementReference root, Func<Task> close)
+    {
+        if (e.Key == "Escape") return close();
+        if (e.Key == "Tab") return TrapTab(root, e.ShiftKey);
+        return Task.CompletedTask;
+    }
+
+    private async Task TrapTab(ElementReference root, bool shiftKey)
+    {
+        try { await JS.InvokeVoidAsync("egDialogTrap", root, new { shiftKey }); }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+    }
+
+    // 背景点击：根节点绑定关闭；对话框容器用 @onclick:stopPropagation 吞掉内部点击，
+    // 所以只有真正点在遮罩上才会触发。
+    private Task OnCreateBackdropClick() => CloseCreate();
+    private Task OnEditBackdropClick() => CloseEdit();
+    private Task OnAdjustBackdropClick() => CloseAdjust();
+    private Task OnSubsBackdropClick() => CloseSubs();
+    private Task OnLedgerBackdropClick() => CloseLedger();
+
+    // 正在提交时不能关闭，避免丢弃正在保存的表单。
+    private async Task CloseCreate() { if (saving) return; showCreate = false; await DialogClose(); }
+    private async Task CloseEdit() { if (saving) return; showEdit = false; await DialogClose(); }
+    private async Task CloseAdjust() { if (saving) return; showAdjust = false; await DialogClose(); }
+    private async Task CloseSubs() { if (saving) return; showSubs = false; await DialogClose(); }
+    private async Task CloseLedger() { if (saving) return; showLedger = false; await DialogClose(); }
+    private List<GroupOpt> subGroups = new();
+    private bool saving;
+    private Dictionary<string, string> fieldErrors = new();
+
+    private bool showCreate;
+    private string createEmail = "";
+    private string createUsername = "";
+    private string createPassword = "";
+    private string createRole = "user";
+    private decimal createInitialYuan = 0m;
+
+    private bool showEdit;
+    private AdminUserDto? editingUser;
+    private string editUsername = "";
+    private string editRole = "user";
+    private string editStatus = "active";
+    private bool editEnabled = true;
+    private string editPassword = "";
+
+    private bool showAdjust;
+    private AdminUserDto? adjustTarget;
+    private decimal adjustAmount = 100m;
+    private string adjustCurrency = "CNY";
+    private string adjustKind = "recharge";
+    private string adjustReference = "";
+    private string adjustNote = "";
+
+    private bool showLedger;
+    private AdminUserDto? ledgerUser;
+    private List<CreditLedgerDto>? ledgerEntries;
+
+    private bool showSubs;
+    private AdminUserDto? subUser;
+    private List<UserSubDto>? userSubs;
+    private int assignGroupId;
+    private int assignDays = 30;
+    private string assignNotes = "";
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try { users = await Http.GetFromJsonAsync<List<AdminUserDto>>("/admin/users"); } catch { users = new(); }
+        try
+        {
+            var grps = await Http.GetFromJsonAsync<List<GroupOpt>>("/admin/groups") ?? new();
+            subGroups = grps.Where(g => g.SubscriptionType == "subscription").ToList();
+        }
+        catch { }
+    }
+
+    private void OpenCreate()
+    {
+        createEmail = ""; createUsername = ""; createPassword = ""; createRole = "user"; createInitialYuan = 0m;
+        fieldErrors.Clear(); showCreate = true; pendingDialog = "create";
+    }
+
+    private async Task CreateUser()
+    {
+        saving = true; fieldErrors.Clear();
+        try
+        {
+            var resp = await Http.PostAsJsonAsync("/admin/users", new
+            {
+                email = createEmail,
+                username = string.IsNullOrWhiteSpace(createUsername) ? null : createUsername,
+                password = createPassword,
+                initialBalanceYuan = createInitialYuan,
+                role = createRole,
+            });
+            if (resp.IsSuccessStatusCode) { showCreate = false; await DialogClose(); Toasts.Ok("用户已创建"); await LoadAsync(); }
+            else if (!await ShowFieldErrors(resp)) await ToastError(resp);
+        }
+        finally { saving = false; }
+    }
+
+    private void OpenEdit(AdminUserDto u)
+    {
+        editingUser = u; editUsername = u.Username; editRole = string.IsNullOrWhiteSpace(u.Role) ? "user" : u.Role; editStatus = u.Status; editEnabled = u.Enabled; editPassword = "";
+        fieldErrors.Clear(); showEdit = true; pendingDialog = "edit";
+    }
+
+    private async Task SaveUserEdit()
+    {
+        if (editingUser is null) return;
+        saving = true; fieldErrors.Clear();
+        try
+        {
+            var resp = await Http.PutAsJsonAsync($"/admin/users/{editingUser.Id}", new
+            {
+                username = editUsername, role = editRole, status = editStatus, enabled = editEnabled,
+                password = string.IsNullOrEmpty(editPassword) ? null : editPassword,
+            });
+            if (resp.IsSuccessStatusCode) { showEdit = false; await DialogClose(); Toasts.Ok("用户信息已保存"); await LoadAsync(); }
+            else if (!await ShowFieldErrors(resp)) await ToastError(resp);
+        }
+        finally { saving = false; }
+    }
+
+    private void OpenAdjust(AdminUserDto u)
+    {
+        adjustTarget = u; adjustAmount = 100m; adjustCurrency = "CNY"; adjustKind = "recharge";
+        adjustReference = ""; adjustNote = ""; fieldErrors.Clear(); showAdjust = true; pendingDialog = "adjust";
+    }
+
+    private async Task SubmitAdjust()
+    {
+        if (adjustTarget is null) return;
+        saving = true; fieldErrors.Clear();
+        try
+        {
+            var resp = await Http.PostAsJsonAsync($"/admin/users/{adjustTarget.Id}/credits", new
+            {
+                amountYuan = adjustAmount, currency = adjustCurrency, kind = adjustKind,
+                reference = adjustReference, note = adjustNote,
+            });
+            if (resp.IsSuccessStatusCode) { showAdjust = false; await DialogClose(); Toasts.Ok("余额已更新"); await LoadAsync(); }
+            else if (!await ShowFieldErrors(resp)) await ToastError(resp);
+        }
+        finally { saving = false; }
+    }
+
+    private async Task OpenSubs(AdminUserDto u)
+    {
+        subUser = u;
+        assignGroupId = subGroups.FirstOrDefault()?.Id ?? 0;
+        assignDays = 30;
+        assignNotes = "";
+        fieldErrors.Clear();
+        showSubs = true;
+        pendingDialog = "subs";
+        userSubs = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{u.Id}/subscriptions") ?? new();
+    }
+
+    private async Task AssignSub()
+    {
+        if (subUser is null || saving) return;
+        fieldErrors.Clear();
+        if (assignGroupId == 0) { fieldErrors["groupId"] = "请选择订阅分组"; return; }
+        saving = true;
+        try
+        {
+            var resp = await Http.PostAsJsonAsync($"/admin/users/{subUser.Id}/subscriptions", new { groupId = assignGroupId, validityDays = assignDays, notes = assignNotes });
+            if (resp.IsSuccessStatusCode)
+            {
+                Toasts.Ok("订阅已开通/续期");
+                userSubs = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{subUser.Id}/subscriptions") ?? new();
+                await LoadAsync();
+            }
+            else if (!await ShowFieldErrors(resp)) await ToastError(resp);
+        }
+        finally { saving = false; }
+    }
+
+    private async Task ResetSub(int subId)
+    {
+        var resp = await Http.PostAsJsonAsync($"/admin/subscriptions/{subId}/reset", new { resetDaily = true, resetWeekly = true, resetMonthly = true });
+        if (resp.IsSuccessStatusCode)
+        {
+            if (subUser is not null)
+                userSubs = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{subUser.Id}/subscriptions") ?? new();
+            Toasts.Ok("已重置周期用量");
+        }
+        else await ToastError(resp);
+    }
+
+    private async Task SetSubStatus(int subId, string st)
+    {
+        var resp = await Http.PutAsJsonAsync($"/admin/subscriptions/{subId}/status", new { status = st });
+        if (resp.IsSuccessStatusCode)
+        {
+            if (subUser is not null)
+                userSubs = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{subUser.Id}/subscriptions") ?? new();
+        }
+        else if (!await ShowFieldErrors(resp)) await ToastError(resp);
+    }
+
+    private async Task OpenLedger(AdminUserDto u)
+    {
+        ledgerUser = u; ledgerEntries = null; showLedger = true; pendingDialog = "ledger";
+        try
+        {
+            var data = await Http.GetFromJsonAsync<UserCreditsResp>($"/admin/users/{u.Id}/credits");
+            if (data?.user is not null) ledgerUser = data.user;
+            ledgerEntries = data?.entries ?? new();
+        }
+        catch { ledgerEntries = new(); }
+    }
+
+    private async Task<bool> ShowFieldErrors(HttpResponseMessage resp)
+    {
+        if ((int)resp.StatusCode != 400) return false;
+        try
+        {
+            var body = await resp.Content.ReadFromJsonAsync<ValidationBody>();
+            if (body?.errors is { Count: > 0 }) { fieldErrors = body.errors; return true; }
+        }
+        catch { }
+        return false;
+    }
+
+    // 非字段错误：优先显示服务端 message/title/error 文本，而不是原始 JSON。
+    private async Task ToastError(HttpResponseMessage resp)
+    {
+        var fallback = $"请求失败（HTTP {(int)resp.StatusCode}）";
+        string text = fallback;
+        try
+        {
+            var raw = await resp.Content.ReadAsStringAsync();
+            using var doc = System.Text.Json.JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            foreach (var key in new[] { "message", "title", "error" })
+            {
+                if (root.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && root.TryGetProperty(key, out var v)
+                    && v.ValueKind == System.Text.Json.JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(v.GetString()))
+                {
+                    text = v.GetString()!;
+                    break;
+                }
+            }
+        }
+        catch { text = fallback; }
+        Toasts.Error(text);
+    }
+
+    private class ValidationBody { public Dictionary<string, string>? errors { get; set; } }
+    private class UserCreditsResp { public AdminUserDto? user { get; set; } public List<CreditLedgerDto>? entries { get; set; } }
+    private class GroupOpt { public int Id { get; set; } public string Name { get; set; } = ""; public string SubscriptionType { get; set; } = "standard"; }
+
+    public class AdminUserDto
+    {
+        public int Id { get; set; }
+        public string Email { get; set; } = "";
+        public string Username { get; set; } = "";
+        public string Role { get; set; } = "user";
+        public long Balance { get; set; }
+        public long TotalSpent { get; set; }
+        public string Status { get; set; } = "active";
+        public bool Enabled { get; set; } = true;
+        public int ApiKeyCount { get; set; }
+        public int ActiveSubCount { get; set; }
+    }
+
+    public class CreditLedgerDto
+    {
+        public long Id { get; set; }
+        public int UserId { get; set; }
+        public long AmountCents { get; set; }
+        public string Kind { get; set; } = "";
+        public string Reference { get; set; } = "";
+        public string Note { get; set; } = "";
+        public DateTime CreatedAt { get; set; }
+    }
+
+    public class UserSubDto
+    {
+        public int Id { get; set; }
+        public int GroupId { get; set; }
+        public string GroupName { get; set; } = "";
+        public DateTime ExpiresAt { get; set; }
+        public string Status { get; set; } = "";
+        public string EffectiveStatus { get; set; } = "";
+        public long DailyUsage { get; set; }
+        public long WeeklyUsage { get; set; }
+        public long MonthlyUsage { get; set; }
+        public long? DailyLimitCny { get; set; }
+        public long? WeeklyLimitCny { get; set; }
+        public long? MonthlyLimitCny { get; set; }
+    }
+}

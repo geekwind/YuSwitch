@@ -6,14 +6,14 @@
 
 @if (visible)
 {
-    <div class="modal d-block eg-modal-backdrop" tabindex="-1" @onclick="() => Close(false)">
-        <div class="modal-dialog modal-dialog-centered" @onclick:stopPropagation="true">
+    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="presentation" @onclick="() => Close(false)">
+        <div class="modal-dialog modal-dialog-centered" role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message" @onclick:stopPropagation="true">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title">@Title</h5>
-                    <button type="button" class="btn-close" @onclick="() => Close(false)"></button>
+                    <h5 id="confirm-dialog-title" class="modal-title">@Title</h5>
+                    <button type="button" class="btn-close" aria-label="关闭确认对话框" @onclick="() => Close(false)"></button>
                 </div>
-                <div class="modal-body">@Message</div>
+                <div id="confirm-dialog-message" class="modal-body">@Message</div>
                 <div class="modal-footer">
                     <button class="btn btn-secondary" @onclick="() => Close(false)">取消</button>
                     <button class="btn @ConfirmButtonClass" @onclick="() => Close(true)">@ConfirmText</button>

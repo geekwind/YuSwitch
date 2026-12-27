@@ -27,11 +27,15 @@ public static class AnthropicEndpoints
     }
 
     private static async Task<IResult> HandleMessages(
-        HttpContext ctx, [FromBody] JsonElement body,
-        GatewayService gw, ConfigService config, CancellationToken ct)
+        HttpContext ctx, GatewayService gw, ConfigService config, BillingService billing, CancellationToken ct)
     {
+        var rawBody = await ReadBodyAsync(ctx.Request.Body, ct);
         AnthropicRequest anthropicReq;
-        try { anthropicReq = body.Deserialize<AnthropicRequest>(JsonOpts) ?? new(); }
+        try
+        {
+            using var doc = JsonDocument.Parse(rawBody);
+            anthropicReq = doc.RootElement.Deserialize<AnthropicRequest>(JsonOpts) ?? new();
+        }
         catch (JsonException ex)
         {
             return AnthropicError(400, $"invalid request body: {ex.Message}", "invalid_request_error");
@@ -43,38 +47,59 @@ public static class AnthropicEndpoints
         if (!CheckModelPermission(ctx, config, anthropicReq.Model))
             return AnthropicError(403, "model not allowed for this api key", "invalid_request_error");
 
+        var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
+        var key = ctx.Items["ApiKeyEntity"] as YuSwitch.Data.Entities.ApiKeyEntity;
+        var preflight = await billing.PreflightAsync(key, ct);
+        if (!preflight.Allowed)
+            return AnthropicError(402, preflight.Error ?? "insufficient balance", "insufficient_quota");
+
+        var idem = BillingService.CreateContext(ctx.Request, "POST /v1/messages", rawBody);
+        ctx.Response.Headers["X-Request-Id"] = idem.TraceRequestId;
+        var decision = await billing.BeginRequestAsync(
+            key, idem.BillingId, idem.IsClientIdempotencyKey, idem.RequestHash, idem.TraceRequestId, ct);
+        if (decision.Kind == "conflict")
+            return AnthropicError(409, decision.ErrorMessage ?? "idempotency conflict", "invalid_request_error");
+        if (decision.Kind == "replay")
+            return new StatusTextResult(decision.ReplayBody!, decision.ReplayContentType ?? "application/json", decision.ReplayStatusCode ?? 200);
+
         var chatReq = AnthropicToChat(anthropicReq);
         // Sticky session engages ONLY on an explicit X-Session-Id header —
         // metadata.user_id no longer pins affinity (it defeated load balancing
         // because Claude Code / the Anthropic SDK always sends a stable user_id).
         chatReq.SessionId = ctx.Request.Headers["X-Session-Id"].FirstOrDefault();
         chatReq.ExtraHeaders = ExtractForwardableHeaders(ctx.Request.Headers);
-        var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
-        var key = ctx.Items["ApiKeyEntity"] as YuSwitch.Data.Entities.ApiKeyEntity;
-        var billing = ctx.RequestServices.GetRequiredService<BillingService>();
-        var requestId = ctx.Request.Headers["X-Request-Id"].FirstOrDefault() ?? Guid.NewGuid().ToString("N");
+        chatReq.TraceRequestId = idem.TraceRequestId;
+        chatReq.BillingId = idem.BillingId;
+        chatReq.BillingRequestHash = idem.RequestHash;
+        chatReq.BillingUserId = key?.UserId;
+        chatReq.BillingApiKeyId = key?.Id;
+        chatReq.BillingGroupId = key?.GroupId;
 
         try
         {
             if (anthropicReq.Stream == true)
-                return await StreamAnthropic(ctx, gw, chatReq, anthropicReq, apiKeyName, key, billing, config, requestId, ct);
+                return await StreamAnthropic(ctx, gw, chatReq, anthropicReq, apiKeyName, key, billing, config, idem, ct);
             else
-                return await NonStreamAnthropic(gw, chatReq, anthropicReq, apiKeyName, key, billing, config, requestId, ct);
+                return await NonStreamAnthropic(gw, chatReq, anthropicReq, apiKeyName, key, billing, config, idem, ct);
         }
         catch (ModelNotFoundException ex) when (!ctx.Response.HasStarted)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return AnthropicError(404, ex.Message, "not_found_error");
         }
         catch (ServiceCapacityException ex) when (!ctx.Response.HasStarted)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return AnthropicError(503, ex.Message, "overloaded_error");
         }
         catch (UpstreamException ex) when (!ctx.Response.HasStarted)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return UpstreamErrorPassthrough(ex);
         }
         catch (Exception ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             // Once the SSE stream has started, a JSON result would blow up with
             // "StatusCode cannot be set because the response has already started"
             // — emit a best-effort SSE error event instead.
@@ -89,29 +114,46 @@ public static class AnthropicEndpoints
 
     private static async Task<IResult> NonStreamAnthropic(
         GatewayService gw, ChatRequest chatReq, AnthropicRequest anthropicReq,
-        string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
+        string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, BillingService.IdempotencyContext idem, CancellationToken ct)
     {
         try
         {
             var resp = await gw.ChatAsync(chatReq, apiKeyName, ct);
-            var charge = await billing.ChargeAsync(key, chatReq.ClientModel, resp.Usage, config, requestId, true, ct);
-            if (!charge.Charged && charge.Status == "insufficient_balance") return AnthropicError(402, "insufficient balance", "insufficient_quota");
-            return Results.Json(ChatToAnthropic(resp, anthropicReq), JsonOpts);
+            var payload = ChatToAnthropic(resp, anthropicReq);
+            var responseJson = JsonSerializer.Serialize(payload, JsonOpts);
+            if (key?.UserId is not null)
+            {
+                var msg = resp.Choices.FirstOrDefault()?.Message;
+                var billUsage = resp.Usage ?? BillingService.EstimateChatUsage(chatReq, msg?.Content, msg?.ReasoningContent);
+                var charge = await billing.ChargeAsync(
+                    key, chatReq.ClientModel, billUsage, config,
+                    idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
+                    responseJson, "application/json", 200, chatReq.LastUsageLog, CancellationToken.None);
+                if (!charge.Charged && charge.Status == "conflict")
+                    return AnthropicError(409, "idempotency key already used with different request content", "invalid_request_error");
+                if (!charge.Charged && charge.Status == "insufficient_balance")
+                    return AnthropicError(402, "insufficient balance", "insufficient_quota");
+            }
+            return new StatusTextResult(responseJson, "application/json", 200);
         }
         catch (ModelNotFoundException ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return AnthropicError(404, ex.Message, "not_found_error");
         }
         catch (ServiceCapacityException ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return AnthropicError(503, ex.Message, "overloaded_error");
         }
         catch (UpstreamException ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return UpstreamErrorPassthrough(ex);
         }
         catch (Exception ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             // Unexpected (e.g. malformed upstream body): JSON error, never the
             // Blazor /Error page on the API surface.
             return AnthropicError(500, ex.Message, "api_error");
@@ -120,7 +162,7 @@ public static class AnthropicEndpoints
 
     private static async Task<IResult> StreamAnthropic(
         HttpContext ctx, GatewayService gw, ChatRequest chatReq,
-        AnthropicRequest anthropicReq, string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, string requestId, CancellationToken ct)
+        AnthropicRequest anthropicReq, string apiKeyName, YuSwitch.Data.Entities.ApiKeyEntity? key, BillingService billing, ConfigService config, BillingService.IdempotencyContext idem, CancellationToken ct)
     {
         // Materialize the first chunk BEFORE starting SSE, so pre-stream failures
         // (unknown model, all services at capacity, upstream 4xx/5xx) get their
@@ -133,22 +175,27 @@ public static class AnthropicEndpoints
         }
         catch (ModelNotFoundException ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return AnthropicError(404, ex.Message, "not_found_error");
         }
         catch (ServiceCapacityException ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return AnthropicError(503, ex.Message, "overloaded_error");
         }
         catch (UpstreamException ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return UpstreamErrorPassthrough(ex);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return Results.Empty;
         }
         catch (Exception ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             return AnthropicError(500, ex.Message, "api_error");
         }
 
@@ -162,11 +209,25 @@ public static class AnthropicEndpoints
         string? finishReason = null;
         int inputTokens = 0;
         int outputTokens = 0;
+        int cacheCreationTokens = 0;
+        int cacheReadTokens = 0;
+        int reasoningTokens = 0;
+        bool promptIncludesCached = false;
+        bool completionIncludesReasoning = false;
+        var streamedText = new System.Text.StringBuilder();
+        var streamedThinking = new System.Text.StringBuilder();
 
         // The first chunk from a Claude upstream already carries input_tokens —
         // put it in message_start like the real API does.
-        if (hasFirst && iter.Current.Usage is { } u0 && u0.PromptTokens > 0)
-            inputTokens = u0.PromptTokens;
+        if (hasFirst && iter.Current.Usage is { } u0)
+        {
+            if (u0.PromptTokens > 0) inputTokens = u0.PromptTokens;
+            if (u0.CacheCreationInputTokens > 0) cacheCreationTokens = u0.CacheCreationInputTokens;
+            if (u0.CacheReadInputTokens > 0) cacheReadTokens = u0.CacheReadInputTokens;
+            if (u0.ReasoningTokens > 0) reasoningTokens = u0.ReasoningTokens;
+            promptIncludesCached |= u0.PromptTokensIncludeCached;
+            completionIncludesReasoning |= u0.CompletionTokensIncludeReasoning;
+        }
 
         await SseWriter.StartSseAsync(ctx.Response);
         var msgId = "msg_" + Guid.NewGuid().ToString("N");
@@ -182,7 +243,7 @@ public static class AnthropicEndpoints
                 content = Array.Empty<object>(),
                 stop_reason = (string?)null,
                 stop_sequence = (string?)null,
-                usage = new { input_tokens = inputTokens, output_tokens = 0 },
+                usage = BuildAnthropicUsage(inputTokens, 0, cacheCreationTokens, cacheReadTokens, promptIncludesCached),
             },
         };
         await WriteEventAsync(ctx.Response, "message_start", startPayload, ct);
@@ -209,6 +270,11 @@ public static class AnthropicEndpoints
             {
                 if (u.PromptTokens > 0) inputTokens = u.PromptTokens;
                 outputTokens = u.CompletionTokens > 0 ? u.CompletionTokens : outputTokens;
+                if (u.CacheCreationInputTokens > 0) cacheCreationTokens = u.CacheCreationInputTokens;
+                if (u.CacheReadInputTokens > 0) cacheReadTokens = u.CacheReadInputTokens;
+                if (u.ReasoningTokens > 0) reasoningTokens = u.ReasoningTokens;
+                promptIncludesCached |= u.PromptTokensIncludeCached;
+                completionIncludesReasoning |= u.CompletionTokensIncludeReasoning;
             }
 
             if (chunk.Choices is null || chunk.Choices.Count == 0) return;
@@ -222,6 +288,7 @@ public static class AnthropicEndpoints
             // reasoning_content) → Anthropic "thinking" content block.
             if (!string.IsNullOrEmpty(delta.ReasoningContent))
             {
+                if (streamedThinking.Length < 65536) streamedThinking.Append(delta.ReasoningContent);
                 if (thinkingIdx < 0)
                 {
                     thinkingIdx = nextBlockIndex++;
@@ -252,6 +319,7 @@ public static class AnthropicEndpoints
 
             if (!string.IsNullOrEmpty(delta.Content))
             {
+                if (streamedText.Length < 65536) streamedText.Append(delta.Content);
                 if (textIdx < 0)
                 {
                     await CloseThinkingAsync();
@@ -341,18 +409,37 @@ public static class AnthropicEndpoints
                 {
                     type = "message_delta",
                     delta = new { stop_reason = stopReason, stop_sequence = (string?)null },
-                    usage = new { input_tokens = inputTokens, output_tokens = outputTokens },
+                    usage = BuildAnthropicUsage(inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, promptIncludesCached),
                 }, ct);
 
             await WriteEventAsync(ctx.Response, "message_stop",
                 new { type = "message_stop" }, ct);
-            if (key?.UserId is not null && inputTokens > 0 && outputTokens > 0)
-                await billing.ChargeAsync(key, chatReq.ClientModel, new Usage { PromptTokens = inputTokens, CompletionTokens = outputTokens, TotalTokens = inputTokens + outputTokens }, config, requestId, true, ct);
+            if (key?.UserId is not null)
+            {
+                var billUsage = (inputTokens > 0 || outputTokens > 0 || cacheCreationTokens > 0 || cacheReadTokens > 0)
+                    ? new Usage
+                    {
+                        PromptTokens = inputTokens,
+                        CompletionTokens = outputTokens,
+                        TotalTokens = inputTokens + outputTokens,
+                        ReasoningTokens = reasoningTokens,
+                        CacheCreationInputTokens = cacheCreationTokens,
+                        CacheReadInputTokens = cacheReadTokens,
+                        PromptTokensIncludeCached = promptIncludesCached,
+                        CompletionTokensIncludeReasoning = completionIncludesReasoning,
+                    }
+                    : BillingService.EstimateChatUsage(chatReq, streamedText.ToString(), streamedThinking.ToString());
+                await billing.ChargeAsync(
+                    key, chatReq.ClientModel, billUsage, config,
+                    idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
+                    telemetry: chatReq.LastUsageLog, ct: CancellationToken.None);
+            }
             await ctx.Response.Body.FlushAsync(ct);
             return Results.Empty;
         }
         catch (UpstreamException ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             // Upstream failed mid-stream: emit the real provider error envelope
             // verbatim as an SSE data event, then end the stream.
             if (JsonBody(ex.UpstreamBody, out var json))
@@ -363,11 +450,13 @@ public static class AnthropicEndpoints
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             // Client disconnected — nobody is listening; write nothing.
             return Results.Empty;
         }
         catch (Exception ex)
         {
+            await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None);
             await SseWriter.WriteErrorSafeAsync(ctx.Response, new StreamError("api_error", ex.Message), ct);
             return Results.Empty;
         }
@@ -699,13 +788,29 @@ public static class AnthropicEndpoints
             content = contentBlocks,
             stop_reason = stopReason,
             stop_sequence = (string?)null,
-            usage = new
-            {
-                input_tokens = resp.Usage?.PromptTokens ?? 0,
-                output_tokens = resp.Usage?.CompletionTokens ?? 0,
-                cache_creation_input_tokens = resp.Usage?.CacheCreationInputTokens ?? 0,
-                cache_read_input_tokens = resp.Usage?.CacheReadInputTokens ?? 0,
-            },
+            usage = BuildAnthropicUsage(
+                resp.Usage?.PromptTokens ?? 0,
+                resp.Usage?.CompletionTokens ?? 0,
+                resp.Usage?.CacheCreationInputTokens ?? 0,
+                resp.Usage?.CacheReadInputTokens ?? 0,
+                resp.Usage?.PromptTokensIncludeCached ?? false),
+        };
+    }
+
+    private static object BuildAnthropicUsage(
+        int promptTokens, int outputTokens, int cacheCreation, int cacheRead, bool promptIncludesCached)
+    {
+        // Anthropic `input_tokens` represents uncached input tokens only; OpenAI/DeepSeek report
+        // `prompt_tokens` inclusive of `cached_tokens`, so subtract `cacheRead` when translating.
+        var uncachedInput = promptIncludesCached
+            ? Math.Max(0, promptTokens - cacheRead)
+            : Math.Max(0, promptTokens);
+        return new
+        {
+            input_tokens = uncachedInput,
+            output_tokens = Math.Max(0, outputTokens),
+            cache_creation_input_tokens = Math.Max(0, cacheCreation),
+            cache_read_input_tokens = Math.Max(0, cacheRead),
         };
     }
 
@@ -755,6 +860,13 @@ public static class AnthropicEndpoints
         if (JsonBody(ex.UpstreamBody, out var json))
             return new StatusTextResult(json, "application/json", (int)ex.StatusCode);
         return AnthropicError((int)ex.StatusCode, ex.Message, "api_error");
+    }
+
+    private static async Task<byte[]> ReadBodyAsync(Stream body, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        await body.CopyToAsync(ms, ct);
+        return ms.ToArray();
     }
 
     private static bool JsonBody(string body, out string json)

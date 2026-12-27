@@ -16,8 +16,8 @@
     @* 左：340px 配置面板 *@
     <div class="pg-config">
         <label class="eg-field">
-            <span class="eg-label">API Key</span>
-            <select class="form-select font-monospace" value="@selectedKeyId" @onchange="OnKeyChanged" disabled="@(keys.Count == 0)">
+            <span class="eg-label" id="playground-api-key-label">API Key</span>
+            <select id="playground-api-key" class="form-select font-monospace" aria-describedby="playground-key-hint" value="@selectedKeyId" @onchange="OnKeyChanged" disabled="@(keys.Count == 0)">
                 @if (keys.Count == 0)
                 {
                     <option value="0">（无可用 Key）</option>
@@ -29,12 +29,12 @@
             </select>
             @if (keys.Count == 0)
             {
-                <span class="eg-hint">还没有启用的 API Key——先到 <a href="apikeys">API Key 页</a> 创建。</span>
+                <span id="playground-key-hint" class="eg-hint">还没有启用的 API Key——先到 <a href="apikeys">API Key 页</a> 创建。</span>
             }
         </label>
         <label class="eg-field">
             <span class="eg-label">模型</span>
-            <select class="form-select" value="@model" @onchange="OnModelChanged" disabled="@(allowedModels.Count == 0)">
+            <select id="playground-model" class="form-select" aria-describedby="playground-model-hint" value="@model" @onchange="OnModelChanged" disabled="@(allowedModels.Count == 0)">
                 @if (allowedModels.Count == 0)
                 {
                     <option value="">（无可用模型）</option>
@@ -46,14 +46,14 @@
             </select>
             @if (keys.Count > 0 && allowedModels.Count == 0)
             {
-                <span class="eg-hint">该 Key 的允许模型与当前服务配置没有交集——检查 Key 的模型白名单或服务的模型配置。</span>
+                <span id="playground-model-hint" class="eg-hint">该 Key 的允许模型与当前服务配置没有交集——检查 Key 的模型白名单或服务的模型配置。</span>
             }
         </label>
         <div class="eg-field">
             <span class="eg-label">协议</span>
             <div class="pg-segmented">
-                <button type="button" class="pg-seg @(protocol == "openai" ? "on" : "")" @onclick='() => protocol = "openai"'>OpenAI</button>
-                <button type="button" class="pg-seg @(protocol == "anthropic" ? "on" : "")" @onclick='() => protocol = "anthropic"'>Anthropic</button>
+                <button type="button" class="pg-seg @(protocol == "openai" ? "on" : "")" aria-pressed="@(protocol == "openai")" @onclick='() => protocol = "openai"'>OpenAI</button>
+                <button type="button" class="pg-seg @(protocol == "anthropic" ? "on" : "")" aria-pressed="@(protocol == "anthropic")" @onclick='() => protocol = "anthropic"'>Anthropic</button>
             </div>
         </div>
         <div class="eg-form-grid cols-2">
@@ -73,35 +73,35 @@
 
         <div class="pg-switches">
             <div class="pg-switch-row">
-                <button type="button" class="eg-switch @(stream ? "on" : "")" @onclick='() => stream = !stream'><span class="eg-switch-knob"></span></button>
-                <span>流式输出</span>
+                <button type="button" class="eg-switch @(stream ? "on" : "")" aria-pressed="@stream" aria-label="切换流式输出" @onclick='() => stream = !stream'><span class="eg-switch-knob"></span></button>
+                <span id="playground-stream-label">流式输出</span>
             </div>
             <div class="pg-switch-row">
-                <button type="button" class="eg-switch @(enableTools ? "on" : "")" @onclick='() => enableTools = !enableTools'><span class="eg-switch-knob"></span></button>
-                <span>函数调用（get_weather）</span>
+                <button type="button" class="eg-switch @(enableTools ? "on" : "")" aria-pressed="@enableTools" aria-label="切换函数调用" @onclick='() => enableTools = !enableTools'><span class="eg-switch-knob"></span></button>
+                <span id="playground-tools-label">函数调用（get_weather）</span>
             </div>
         </div>
 
         <div class="eg-field">
-            <span class="eg-label">附加图片（仅当前消息）</span>
-            <InputFile accept="image/*" OnChange="OnImageSelected" class="form-control" disabled="@(!CurrentModelSupportsVision)" />
+            <span class="eg-label" id="playground-image-label">附加图片（仅当前消息）</span>
+            <InputFile aria-labelledby="playground-image-label" accept="image/*" OnChange="OnImageSelected" class="form-control" disabled="@(!CurrentModelSupportsVision)" />
             @if (!string.IsNullOrEmpty(imageDataUrl))
             {
                 <div class="pg-img-preview">
                     <img src="@imageDataUrl" alt="预览" />
                     <span class="eg-mono-dim">@imageName</span>
-                    <button type="button" class="eg-btn-icon eg-btn-danger" title="移除" @onclick="ClearImage"><Icon Name="x" Size="12" /></button>
+                    <button type="button" class="eg-btn-icon eg-btn-danger" title="移除图片" aria-label="移除图片" @onclick="ClearImage"><Icon Name="x" Size="12" /></button>
                 </div>
             }
             <span class="eg-hint">@(CurrentModelSupportsVision ? "支持视觉输入的模型方可识别图片。" : "当前模型未标记视觉能力，图片上传已禁用。")</span>
         </div>
 
         <div class="pg-config-actions">
-            <button class="btn btn-primary pg-send" @onclick="Send" disabled="@(busy || string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(model))">
+            <button type="button" class="btn btn-primary pg-send" @onclick="Send" disabled="@(busy || string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(model))">
                 @if (busy) { <span class="spinner-border spinner-border-sm"></span> } else { <Icon Name="paper-plane-right" Size="14" /> }
                 <span>发送</span>
             </button>
-            <button class="btn btn-outline-secondary" @onclick="ClearConversation" disabled="@busy">清空</button>
+            <button type="button" class="btn btn-outline-secondary" @onclick="ClearConversation" disabled="@busy">清空</button>
         </div>
     </div>
 
@@ -109,12 +109,12 @@
     <div class="pg-result">
         <div class="pg-input-row">
             <label class="eg-field" style="flex:1">
-                <span class="eg-label">输入</span>
-                <textarea class="form-control" rows="3" value="@input" @oninput="e => input = e.Value!.ToString()!" placeholder="说点什么..."></textarea>
+                <span class="eg-label" id="playground-input-label">输入</span>
+                <textarea id="playground-input" aria-label="测试输入" class="form-control" rows="3" value="@input" @oninput="e => input = e.Value!.ToString()!" placeholder="说点什么..."></textarea>
             </label>
         </div>
 
-        <div class="pg-meta">
+        <div class="pg-meta" role="status" aria-live="polite">
             @if (busy)
             {
                 <span class="eg-pill eg-pill-neutral"><span class="pg-pulse"></span>请求中…</span>
@@ -131,8 +131,8 @@
             }
         </div>
 
-        <div class="card pg-response-card">
-            <div class="card-header">响应 @(string.IsNullOrEmpty(finishReason) ? "" : $" · {finishReason}")</div>
+        <div class="card pg-response-card" aria-live="polite">
+            <div class="card-header" id="playground-response-title">响应 @(string.IsNullOrEmpty(finishReason) ? "" : $" · {finishReason}")</div>
             <div class="card-body">
                 @if (!string.IsNullOrEmpty(reasoning))
                 {
@@ -150,11 +150,11 @@
                     </div>
                 }
 
-                <pre class="pg-response">@(string.IsNullOrEmpty(response) ? "（响应将显示在这里）" : response)</pre>
+                <pre class="pg-response" aria-labelledby="playground-response-title">@(string.IsNullOrEmpty(response) ? "（响应将显示在这里）" : response)</pre>
 
                 @if (done && string.IsNullOrEmpty(response) && toolCalls.Count == 0)
                 {
-                    <div class="alert alert-warning py-2 small">
+                    <div class="alert alert-warning py-2 small" role="alert">
                         请求成功但没有正文输出。
                         @if (finishReason == "length" || !string.IsNullOrEmpty(reasoning))
                         {

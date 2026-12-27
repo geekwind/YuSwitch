@@ -14,7 +14,10 @@ public record NewLogItem(
     int PromptTokens, int CompletionTokens, int TotalTokens, int ReasoningTokens,
     int CacheCreationTokens, int CacheReadTokens, bool CacheHit,
     long LatencyMs, long TtftMs, bool Stream,
-    string PromptPreview, string ResponsePreview, string Error);
+    string PromptPreview, string ResponsePreview, string Error,
+    long Cost = 0, string BillingStatus = "unbilled",
+    long BaseCost = 0, long UpstreamCost = 0, decimal RateMultiplier = 1.0m,
+    string GroupName = "", string BillingType = "");
 
 /// <summary>
 /// Notification context that carries optional metadata about the event.

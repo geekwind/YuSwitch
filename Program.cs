@@ -7,6 +7,7 @@ using Microsoft.Extensions.FileProviders;
 using Serilog;
 using YuSwitch.Components;
 using YuSwitch.Data;
+using YuSwitch.Data.Entities;
 using YuSwitch.Endpoints;
 using YuSwitch.Gateway;
 using YuSwitch.Middleware;
@@ -76,6 +77,12 @@ for (var i = 0; i < args.Length; i++)
 var filteredArgs = filtered.ToArray();
 
 var builder = WebApplication.CreateBuilder(filteredArgs);
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 128L * 1024 * 1024);
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(f =>
+{
+    f.MultipartBodyLengthLimit = 128L * 1024 * 1024;
+    f.ValueLengthLimit = 16 * 1024 * 1024;
+});
 
 // Static web assets (incl. build-generated scoped CSS like
 // YuSwitch.styles.css) come from the default pipeline. This call loads the
@@ -174,6 +181,7 @@ builder.Services.AddDbContextFactory<AppDbContext>(opt =>
 // --- Config + usage services ---
 builder.Services.AddSingleton<ConfigService>();
 builder.Services.AddSingleton<UserService>();
+builder.Services.AddSingleton<SubscriptionService>();
 builder.Services.AddSingleton<BillingService>();
 builder.Services.AddSingleton<UsageService>();
 builder.Services.AddSingleton<AppSettingsService>();
@@ -344,10 +352,36 @@ using (var scope = app.Services.CreateScope())
         await AddColumnIfMissingAsync(db, "Users", "Balance", "INTEGER NOT NULL DEFAULT 0");
         await AddColumnIfMissingAsync(db, "Users", "TotalSpent", "INTEGER NOT NULL DEFAULT 0");
         await AddColumnIfMissingAsync(db, "Users", "Status", "TEXT NOT NULL DEFAULT 'active'");
-        foreach (var col in new[] { ("UserId", "INTEGER NULL"), ("ApiKeyId", "INTEGER NULL"), ("Cost", "INTEGER NOT NULL DEFAULT 0"), ("RequestId", "TEXT NOT NULL DEFAULT ''"), ("BillingStatus", "TEXT NOT NULL DEFAULT 'unbilled'") }) await AddColumnIfMissingAsync(db, "UsageLogs", col.Item1, col.Item2);
-        await db.Database.ExecuteSqlRawAsync("""DELETE FROM "UsageLogs" WHERE "RequestId" <> '' AND "Id" NOT IN (SELECT MIN("Id") FROM "UsageLogs" WHERE "RequestId" <> '' GROUP BY "RequestId");""");
-        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_UsageLogs_RequestId" ON "UsageLogs" ("RequestId") WHERE "RequestId" <> '';""");
-        foreach (var col in new[] { ("InputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("OutputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("CacheReadPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("Currency", "TEXT NOT NULL DEFAULT 'USD'") }) await AddColumnIfMissingAsync(db, "Models", col.Item1, col.Item2);
+        await AddColumnIfMissingAsync(db, "Users", "Role", "TEXT NOT NULL DEFAULT 'user'");
+        await AddColumnIfMissingAsync(db, "Users", "MachineUid", "TEXT NULL");
+        await AddColumnIfMissingAsync(db, "Users", "Phone", "TEXT NULL");
+        await AddColumnIfMissingAsync(db, "Users", "IsGuest", "INTEGER NOT NULL DEFAULT 0");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_Users_MachineUid" ON "Users" ("MachineUid") WHERE "MachineUid" IS NOT NULL;""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_Users_Phone" ON "Users" ("Phone") WHERE "Phone" IS NOT NULL;""");
+        foreach (var col in new[] { ("UserId", "INTEGER NULL"), ("ApiKeyId", "INTEGER NULL"), ("Cost", "INTEGER NOT NULL DEFAULT 0"), ("RequestId", "TEXT NOT NULL DEFAULT ''"), ("IdempotencyKey", "TEXT NOT NULL DEFAULT ''"), ("RequestHash", "TEXT NOT NULL DEFAULT ''"), ("BillingStatus", "TEXT NOT NULL DEFAULT 'unbilled'") }) await AddColumnIfMissingAsync(db, "UsageLogs", col.Item1, col.Item2);
+        await db.Database.ExecuteSqlRawAsync("""DROP INDEX IF EXISTS "IX_UsageLogs_RequestId";""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_UsageLogs_RequestId" ON "UsageLogs" ("RequestId");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_UsageLogs_ApiKeyId_IdempotencyKey" ON "UsageLogs" ("ApiKeyId", "IdempotencyKey");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "IdempotencyRecords" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "UserId" INTEGER NOT NULL, "ApiKeyId" INTEGER NOT NULL, "IdempotencyKey" TEXT NOT NULL, "RequestHash" TEXT NOT NULL DEFAULT '', "Status" TEXT NOT NULL DEFAULT 'pending', "Cost" INTEGER NOT NULL DEFAULT 0, "TraceRequestId" TEXT NOT NULL DEFAULT '', "ResponseStatusCode" INTEGER NULL, "ResponseContentType" TEXT NULL, "ResponseBody" TEXT NULL, "CreatedAt" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_IdempotencyRecords_UserId_ApiKeyId_IdempotencyKey" ON "IdempotencyRecords" ("UserId", "ApiKeyId", "IdempotencyKey");""");
+
+        // P0-P2 tables: ModelCatalog, Groups, UserGroupRates, SubscriptionPlans, UserSubscriptions
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "ModelCatalog" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "ModelName" TEXT NOT NULL, "Currency" TEXT NOT NULL DEFAULT 'USD', "InputPricePer1M" TEXT NOT NULL DEFAULT '0', "OutputPricePer1M" TEXT NOT NULL DEFAULT '0', "CacheReadPricePer1M" TEXT NOT NULL DEFAULT '0', "CacheCreationPricePer1M" TEXT NOT NULL DEFAULT '0', "ReasoningPricePer1M" TEXT NOT NULL DEFAULT '0', "LongContextThreshold" INTEGER NOT NULL DEFAULT 0, "LongContextInputMultiplier" TEXT NOT NULL DEFAULT '1.0', "LongContextOutputMultiplier" TEXT NOT NULL DEFAULT '1.0', "UpdatedAt" TEXT NOT NULL);""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_ModelCatalog_ModelName" ON "ModelCatalog" ("ModelName");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "Groups" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "Name" TEXT NOT NULL, "Description" TEXT NOT NULL DEFAULT '', "Enabled" INTEGER NOT NULL DEFAULT 1, "RateMultiplier" TEXT NOT NULL DEFAULT '1.0', "PeakRateEnabled" INTEGER NOT NULL DEFAULT 0, "PeakStart" TEXT NOT NULL DEFAULT '', "PeakEnd" TEXT NOT NULL DEFAULT '', "PeakRateMultiplier" TEXT NOT NULL DEFAULT '1.0', "SubscriptionType" TEXT NOT NULL DEFAULT 'standard', "DailyLimitCny" INTEGER NULL, "WeeklyLimitCny" INTEGER NULL, "MonthlyLimitCny" INTEGER NULL, "DefaultValidityDays" INTEGER NOT NULL DEFAULT 30, "ServiceIdsJson" TEXT NOT NULL DEFAULT '[]', "IsExclusive" INTEGER NOT NULL DEFAULT 0, "RpmLimit" INTEGER NOT NULL DEFAULT 0, "ProfitControlEnabled" INTEGER NOT NULL DEFAULT 0, "ProfitMinMargin" TEXT NOT NULL DEFAULT '0', "ProfitSafetyBuffer" TEXT NOT NULL DEFAULT '0', "CreatedAt" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_Groups_Name" ON "Groups" ("Name");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "UserGroupRates" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "UserId" INTEGER NOT NULL, "GroupId" INTEGER NOT NULL, "RateMultiplier" TEXT NOT NULL DEFAULT '1.0', "UpdatedAt" TEXT NOT NULL);""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_UserGroupRates_UserId_GroupId" ON "UserGroupRates" ("UserId", "GroupId");""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "SubscriptionPlans" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "GroupId" INTEGER NOT NULL, "Name" TEXT NOT NULL, "Description" TEXT NOT NULL DEFAULT '', "PriceCny" INTEGER NOT NULL DEFAULT 0, "ValidityDays" INTEGER NOT NULL DEFAULT 30, "ForSale" INTEGER NOT NULL DEFAULT 1, "SortOrder" INTEGER NOT NULL DEFAULT 0, "CreatedAt" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "UserSubscriptions" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "UserId" INTEGER NOT NULL, "GroupId" INTEGER NOT NULL, "PlanId" INTEGER NULL, "StartsAt" TEXT NOT NULL, "ExpiresAt" TEXT NOT NULL, "Status" TEXT NOT NULL DEFAULT 'active', "DailyUsage" INTEGER NOT NULL DEFAULT 0, "WeeklyUsage" INTEGER NOT NULL DEFAULT 0, "MonthlyUsage" INTEGER NOT NULL DEFAULT 0, "DailyWindowStart" TEXT NULL, "WeeklyWindowStart" TEXT NULL, "MonthlyWindowStart" TEXT NULL, "Notes" TEXT NOT NULL DEFAULT '', "CreatedAt" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);""");
+        await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_UserSubscriptions_UserId_GroupId" ON "UserSubscriptions" ("UserId", "GroupId");""");
+
+        foreach (var col in new[] { ("InputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("OutputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("CacheReadPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("CacheCreationPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("ReasoningPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("PricePerImage", "TEXT NOT NULL DEFAULT '0'"), ("PricePer1MChars", "TEXT NOT NULL DEFAULT '0'"), ("PricePerAudioMinute", "TEXT NOT NULL DEFAULT '0'"), ("SupportsRerank", "INTEGER NOT NULL DEFAULT 0"), ("SupportsImageGen", "INTEGER NOT NULL DEFAULT 0"), ("SupportsAudio", "INTEGER NOT NULL DEFAULT 0"), ("LongContextThreshold", "INTEGER NOT NULL DEFAULT 0"), ("LongContextInputMultiplier", "TEXT NOT NULL DEFAULT '1.0'"), ("LongContextOutputMultiplier", "TEXT NOT NULL DEFAULT '1.0'"), ("Currency", "TEXT NOT NULL DEFAULT 'USD'"), ("UpstreamCurrency", "TEXT NOT NULL DEFAULT ''"), ("UpstreamInputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("UpstreamOutputPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("UpstreamCacheReadPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("UpstreamCacheCreationPricePer1M", "TEXT NOT NULL DEFAULT '0'"), ("UpstreamReasoningPricePer1M", "TEXT NOT NULL DEFAULT '0'") }) await AddColumnIfMissingAsync(db, "Models", col.Item1, col.Item2);
+        foreach (var col in new[] { ("PricePerImage", "TEXT NOT NULL DEFAULT '0'"), ("PricePer1MChars", "TEXT NOT NULL DEFAULT '0'"), ("PricePerAudioMinute", "TEXT NOT NULL DEFAULT '0'") }) await AddColumnIfMissingAsync(db, "ModelCatalog", col.Item1, col.Item2);
+        await AddColumnIfMissingAsync(db, "Services", "CostMultiplier", "TEXT NOT NULL DEFAULT '1.0'");
+        foreach (var col in new[] { ("GroupId", "INTEGER NULL"), ("MaxConcurrency", "INTEGER NOT NULL DEFAULT 0"), ("QuotaLimit", "INTEGER NOT NULL DEFAULT 0"), ("QuotaUsed", "INTEGER NOT NULL DEFAULT 0"), ("RateLimit5h", "INTEGER NOT NULL DEFAULT 0"), ("RateLimit1d", "INTEGER NOT NULL DEFAULT 0"), ("RateLimit7d", "INTEGER NOT NULL DEFAULT 0"), ("Usage5h", "INTEGER NOT NULL DEFAULT 0"), ("Usage1d", "INTEGER NOT NULL DEFAULT 0"), ("Usage7d", "INTEGER NOT NULL DEFAULT 0"), ("Window5hStart", "TEXT NULL"), ("Window1dStart", "TEXT NULL"), ("Window7dStart", "TEXT NULL") }) await AddColumnIfMissingAsync(db, "ApiKeys", col.Item1, col.Item2);
+        foreach (var col in new[] { ("BaseCost", "INTEGER NOT NULL DEFAULT 0"), ("UpstreamCost", "INTEGER NOT NULL DEFAULT 0"), ("InputCost", "INTEGER NOT NULL DEFAULT 0"), ("OutputCost", "INTEGER NOT NULL DEFAULT 0"), ("CacheCreationCost", "INTEGER NOT NULL DEFAULT 0"), ("CacheReadCost", "INTEGER NOT NULL DEFAULT 0"), ("ReasoningCost", "INTEGER NOT NULL DEFAULT 0"), ("RateMultiplier", "TEXT NOT NULL DEFAULT '1.0'"), ("ServiceCostMultiplier", "TEXT NOT NULL DEFAULT '1.0'"), ("GroupId", "INTEGER NULL"), ("GroupName", "TEXT NOT NULL DEFAULT ''"), ("SubscriptionId", "INTEGER NULL"), ("BillingType", "TEXT NOT NULL DEFAULT ''"), ("LongContextApplied", "INTEGER NOT NULL DEFAULT 0"), ("UsdToCnyRate", "TEXT NOT NULL DEFAULT '7.20'") }) await AddColumnIfMissingAsync(db, "UsageLogs", col.Item1, col.Item2);
+
         // Add UpstreamModel to existing UsageLogs tables (no-op on fresh DBs).
         await AddColumnIfMissingAsync(db, "UsageLogs", "UpstreamModel", "TEXT NOT NULL DEFAULT ''");
         // Cache/reasoning usage columns added later — migrate older DBs that
@@ -361,6 +395,72 @@ using (var scope = app.Services.CreateScope())
         // Per-service web search config column (idempotent; fresh DBs get it via
         // the EF model, older DBs via ALTER).
         await AddColumnIfMissingAsync(db, "Services", "WebSearchJson", "TEXT NOT NULL DEFAULT '{}'");
+
+        // One-time v1 -> v2 monetary precision migration:
+        // v1 stored minor cents (1 unit = 0.01 CNY) and model prices per 1M in cents;
+        // v2 stores 1e-10 CNY atomic units (10 decimals like sub2api) and model prices in CNY/USD per 1M.
+        if (!await db.Settings.AsNoTracking().AnyAsync(s => s.Key == "billing_scale_v2"))
+        {
+            var hasExistingData = await db.Users.AnyAsync() || await db.Models.AnyAsync() || await db.UsageLogs.AnyAsync();
+            if (hasExistingData)
+            {
+                await using var tx = await db.Database.BeginTransactionAsync();
+                var factor = BillingPrecision.LegacyCentToAtomicFactor;
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE Users SET Balance = Balance * {factor}, TotalSpent = TotalSpent * {factor}");
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE CreditLedger SET AmountCents = AmountCents * {factor}");
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE UsageLogs SET Cost = Cost * {factor}, BaseCost = Cost * {factor}, UpstreamCost = Cost * {factor}");
+                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE IdempotencyRecords SET Cost = Cost * {factor}");
+                var existingModels = await db.Models.ToListAsync();
+                foreach (var m in existingModels)
+                {
+                    m.InputPricePer1M /= 100m;
+                    m.OutputPricePer1M /= 100m;
+                    m.CacheReadPricePer1M /= 100m;
+                    m.CacheCreationPricePer1M /= 100m;
+                    m.ReasoningPricePer1M /= 100m;
+                }
+                db.Settings.Add(new SettingEntity { Key = "billing_scale_v2", Value = "1" });
+                await db.SaveChangesAsync();
+                await tx.CommitAsync();
+                Log.Information("Migrated existing monetary ledger & model prices from v1 (cents) to v2 (1e-10 CNY)");
+            }
+            else
+            {
+                db.Settings.Add(new SettingEntity { Key = "billing_scale_v2", Value = "1" });
+                await db.SaveChangesAsync();
+            }
+        }
+
+        await PricingCatalogService.SeedDefaultsIfEmptyAsync(db);
+
+        var userSvc = app.Services.GetRequiredService<UserService>();
+        var (defaultAdmin, createdAdminPassword) = await userSvc.EnsureDefaultAdminAsync(
+            Environment.GetEnvironmentVariable("YUSWITCH_ADMIN_PASSWORD"));
+        if (!string.IsNullOrEmpty(createdAdminPassword))
+        {
+            Log.Warning(
+                "Initialized default admin account -> Username: {User}, Email: {Email}, Password: {Password}. Log in at /admin/login and update it in 用户与计费.",
+                defaultAdmin.Username, defaultAdmin.Email, createdAdminPassword);
+        }
+
+        // One-time capability backfill on existing DB models so previously discovered
+        // multimodal models keep working seamlessly once SupportsVision routing is enforced.
+        if (!await db.Settings.AsNoTracking().AnyAsync(s => s.Key == "capabilities_autofix_v1"))
+        {
+            var modelsToFix = await db.Models.ToListAsync();
+            foreach (var mdl in modelsToFix)
+            {
+                var caps = AdminEndpoints.InferModelCapabilities(mdl.ModelName);
+                if (caps.Vision) mdl.SupportsVision = true;
+                if (caps.Reasoning) mdl.SupportsReasoning = true;
+                if (caps.Embeddings) mdl.SupportsEmbeddings = true;
+                if (caps.Rerank) mdl.SupportsRerank = true;
+                if (caps.ImageGen) mdl.SupportsImageGen = true;
+                if (caps.Audio) mdl.SupportsAudio = true;
+            }
+            db.Settings.Add(new SettingEntity { Key = "capabilities_autofix_v1", Value = "1" });
+            await db.SaveChangesAsync();
+        }
     }
     catch (Exception ex)
     {
@@ -424,6 +524,34 @@ app.UseAntiforgery();
 // UseCors resolves the policy from endpoint metadata; placed before the auth
 // middleware so preflight (OPTIONS, credential-less) is answered by the CORS
 // layer instead of being rejected with 401.
+app.Use(async (ctx, next) =>
+{
+    try
+    {
+        await next();
+    }
+    catch (BadHttpRequestException ex) when (
+        (ctx.Request.Path.Value ?? "").StartsWith("/v1/", StringComparison.OrdinalIgnoreCase) ||
+        (ctx.Request.Path.Value ?? "").StartsWith("/v2/", StringComparison.OrdinalIgnoreCase) ||
+        (ctx.Request.Path.Value ?? "").StartsWith("/v1beta/", StringComparison.OrdinalIgnoreCase) ||
+        (ctx.Request.Path.Value ?? "").Equals("/rerank", StringComparison.OrdinalIgnoreCase) ||
+        (ctx.Request.Path.Value ?? "").Equals("/chat/completions", StringComparison.OrdinalIgnoreCase) ||
+        (ctx.Request.Path.Value ?? "").Equals("/messages", StringComparison.OrdinalIgnoreCase) ||
+        (ctx.Request.Path.Value ?? "").Equals("/responses", StringComparison.OrdinalIgnoreCase))
+    {
+        if (ctx.Response.HasStarted) throw;
+        var code = ex.StatusCode >= 400 ? ex.StatusCode : 400;
+        var errType = code == 413 ? "request_too_large" : "invalid_request_error";
+        ctx.Response.StatusCode = code;
+        ctx.Response.ContentType = "application/json";
+        var isAnthropic = (ctx.Request.Path.Value ?? "").Contains("/messages", StringComparison.OrdinalIgnoreCase);
+        var payload = isAnthropic
+            ? System.Text.Json.JsonSerializer.Serialize(new { type = "error", error = new { type = errType, message = ex.Message } })
+            : System.Text.Json.JsonSerializer.Serialize(new { error = new { message = ex.Message, type = errType, code = errType } });
+        await ctx.Response.WriteAsync(payload);
+    }
+});
+
 app.UseCors();
 
 // Admin auth (loopback zero-friction / token when set) then gateway API auth.
@@ -431,6 +559,7 @@ app.UseMiddleware<AdminAuthMiddleware>();
 app.UseMiddleware<ApiKeyAuthMiddleware>();
 
 app.MapOpenAiEndpoints();
+app.MapMediaEndpoints();
 app.MapAnthropicEndpoints();
 app.MapResponsesEndpoints();
 app.MapAuthEndpoints();

@@ -35,6 +35,38 @@ public interface IEmbeddingProvider : IProvider
     Task<EmbeddingResponse> EmbedAsync(EmbeddingRequest request, CancellationToken ct = default);
 }
 
+/// <summary>Optional rerank capability (/v1/rerank, /v2/rerank, /rerank).</summary>
+public interface IRerankProvider : IProvider
+{
+    Task<(byte[] Body, int PromptTokens, int TotalTokens)> RerankAsync(
+        byte[] originalPayload, string clientModel, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default);
+}
+
+/// <summary>Optional image generation &amp; editing capability (/v1/images/*).</summary>
+public interface IImageProvider : IProvider
+{
+    Task<(byte[] Body, Usage? Usage, int ImageCount)> GenerateImageAsync(
+        byte[] originalPayload, string clientModel, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default);
+
+    Task<(byte[] Body, Usage? Usage, int ImageCount)> MultipartImageAsync(
+        string subPath, MultipartRelayPayload form, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default);
+}
+
+/// <summary>Optional audio speech / transcription / translation capability (/v1/audio/*).</summary>
+public interface IAudioProvider : IProvider
+{
+    Task<(byte[] AudioBytes, string ContentType, Usage? Usage)> SpeechAsync(
+        byte[] originalPayload, string clientModel, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default);
+
+    Task<(byte[] Body, string ContentType, decimal? DurationSeconds, Usage? Usage)> TranscribeOrTranslateAsync(
+        string subPath, MultipartRelayPayload form, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default);
+}
+
 // --- Optional capability markers (probe via 'is') ---
 
 /// <summary>Marker: provider supports function calling / tools.</summary>

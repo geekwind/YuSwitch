@@ -1,3 +1,7 @@
+using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+using YuSwitch.Services;
+
 namespace YuSwitch.Data.Entities;
 
 public class UserEntity
@@ -6,12 +10,22 @@ public class UserEntity
     public string Email { get; set; } = "";
     public string Username { get; set; } = "";
     public string PasswordHash { get; set; } = "";
-    // Integer minor currency units (cents) avoid floating-point billing drift.
+    // Fixed-point 1e-10 CNY units (10 decimal places matching sub2api decimal(20,10)).
     public long Balance { get; set; }
     public long TotalSpent { get; set; }
+    [NotMapped] public decimal BalanceCny => BillingPrecision.ToCny(Balance);
+    [NotMapped] public decimal TotalSpentCny => BillingPrecision.ToCny(TotalSpent);
     public string Status { get; set; } = "active";
     public bool Enabled { get; set; } = true;
+    [MaxLength(20)]
+    public string Role { get; set; } = "user"; // user | admin
+    [NotMapped] public bool IsAdmin => string.Equals(Role, "admin", StringComparison.OrdinalIgnoreCase);
     public bool EmailVerified { get; set; }
+    [MaxLength(128)]
+    public string? MachineUid { get; set; }
+    [MaxLength(32)]
+    public string? Phone { get; set; }
+    public bool IsGuest { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public ICollection<UserSessionEntity> Sessions { get; set; } = new List<UserSessionEntity>();
@@ -40,4 +54,26 @@ public class CreditLedgerEntry
     public string Reference { get; set; } = "";
     public string Note { get; set; } = "";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>
+/// Tracks billing idempotency per (UserId, ApiKeyId, IdempotencyKey).
+/// Isolated by user and API key, bound to a request payload hash so reusing
+/// the same key with different content returns 409 Conflict.
+/// </summary>
+public class BillingIdempotencyEntity
+{
+    public long Id { get; set; }
+    public int UserId { get; set; }
+    public int ApiKeyId { get; set; }
+    public string IdempotencyKey { get; set; } = "";
+    public string RequestHash { get; set; } = "";
+    public string Status { get; set; } = "pending"; // pending | charged | failed
+    public long Cost { get; set; }
+    public string TraceRequestId { get; set; } = "";
+    public int? ResponseStatusCode { get; set; }
+    public string? ResponseContentType { get; set; }
+    public string? ResponseBody { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

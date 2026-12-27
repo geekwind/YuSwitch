@@ -93,6 +93,29 @@ public class ChatRequest
     /// the request body (web search inject).</summary>
     [JsonIgnore]
     internal byte[]? OriginalPayload { get; set; }
+
+    /// <summary>Tracing correlation ID (X-Request-Id or generated). Not used for billing idempotency.</summary>
+    [JsonIgnore]
+    public string TraceRequestId { get; set; } = "";
+
+    /// <summary>Billing idempotency ID (client Idempotency-Key or server-generated unique ID).</summary>
+    [JsonIgnore]
+    public string BillingId { get; set; } = "";
+
+    [JsonIgnore]
+    public string BillingRequestHash { get; set; } = "";
+
+    [JsonIgnore]
+    public int? BillingUserId { get; set; }
+
+    [JsonIgnore]
+    public int? BillingApiKeyId { get; set; }
+
+    [JsonIgnore]
+    public int? BillingGroupId { get; set; }
+
+    [JsonIgnore]
+    internal YuSwitch.Data.Entities.UsageLogEntity? LastUsageLog { get; set; }
 }
 
 [JsonConverter(typeof(ChatMessageJsonConverter))]

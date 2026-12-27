@@ -1,0 +1,34 @@
+/* 利润统计页：盈利 / 亏损文字标签（颜色之外的第二个提示） */
+
+/* 金额后的「盈利 / 亏损」小标签：跟随所在单元格的语义色，字号不小于 12px */
+.eg-profit-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 99px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+
+.eg-profit-tag--gain {
+    color: var(--eg-success);
+    background: var(--eg-success-soft);
+}
+
+.eg-profit-tag--loss {
+    color: var(--eg-danger);
+    background: var(--eg-danger-soft);
+}
+/* 在 24px 的 KPI 数值旁：标签保持次要层级，略小一号更协调 */
+.eg-statcell-value .eg-profit-tag {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 0 7px;
+}

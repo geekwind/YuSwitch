@@ -16,7 +16,8 @@ namespace YuSwitch.Providers.OpenAI;
 /// IProvider abstraction.
 /// </summary>
 public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
-    ISupportsReasoning, ISupportsResponseFormat, IEmbeddingProvider, IModelListable
+    ISupportsReasoning, ISupportsResponseFormat, IEmbeddingProvider,
+    IRerankProvider, IImageProvider, IAudioProvider, IModelListable
 {
     private readonly HttpClient _http;
     private readonly string _baseUrl;
@@ -191,18 +192,182 @@ public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
 
     public async Task<EmbeddingResponse> EmbedAsync(EmbeddingRequest request, CancellationToken ct = default)
     {
-        var payload = JsonSerializer.Serialize(request, JsonOpts);
+        var payloadBytes = PatchModelBytes(request.OriginalPayload, request.ClientModel, request.Model)
+            ?? Encoding.UTF8.GetBytes(JsonSerializer.Serialize(request, JsonOpts));
         var url = $"{_baseUrl}/embeddings";
         using var req = new HttpRequestMessage(HttpMethod.Post, url);
         SetHeaders(req);
-        req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+        req.Content = new ByteArrayContent(payloadBytes);
+        req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
         using var resp = await _http.SendAsync(req, ct);
-        var body = await resp.Content.ReadAsStringAsync(ct);
+        var rawBytes = await resp.Content.ReadAsByteArrayAsync(ct);
+        var body = Encoding.UTF8.GetString(rawBytes);
         if (!resp.IsSuccessStatusCode)
             throw new UpstreamException(resp.StatusCode, body);
-        return JsonSerializer.Deserialize<EmbeddingResponse>(body, JsonOpts)
+        var parsed = JsonSerializer.Deserialize<EmbeddingResponse>(rawBytes, JsonOpts)
             ?? throw new UpstreamException(resp.StatusCode, "empty response");
+
+        // Preserve exact upstream JSON (float precision & extension fields, no extra completion_tokens:0).
+        // When model alias was rewritten, patch `"model"` back to the client's requested model in place.
+        if (string.IsNullOrEmpty(request.ClientModel) ||
+            string.Equals(request.ClientModel, parsed.Model, StringComparison.Ordinal))
+        {
+            parsed.RawPayload = rawBytes;
+        }
+        else
+        {
+            parsed.RawPayload = PatchResponseModelBytes(rawBytes, request.ClientModel);
+        }
+        return parsed;
+    }
+
+    private static byte[]? PatchModelBytes(byte[]? rawPayload, string clientModel, string targetModel)
+    {
+        if (rawPayload is null || rawPayload.Length == 0) return null;
+        if (string.IsNullOrEmpty(targetModel) || string.Equals(clientModel, targetModel, StringComparison.Ordinal))
+            return rawPayload;
+        return PatchJsonModelField(rawPayload, targetModel);
+    }
+
+    private static byte[]? PatchResponseModelBytes(byte[] rawBytes, string clientModel) =>
+        PatchJsonModelField(rawBytes, clientModel);
+
+    private static byte[] PatchJsonModelField(byte[] rawBytes, string modelValue)
+    {
+        var node = JsonNode.Parse(rawBytes);
+        if (node is not JsonObject obj) return rawBytes;
+        obj["model"] = modelValue;
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+            obj.WriteTo(writer);
+        return ms.ToArray();
+    }
+
+    public async Task<(byte[] Body, int PromptTokens, int TotalTokens)> RerankAsync(
+        byte[] originalPayload, string clientModel, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default)
+    {
+        var payload = PatchModelBytes(originalPayload, clientModel, upstreamModel) ?? originalPayload;
+        var (raw, _) = await SendMediaJsonAsync($"{_baseUrl}/rerank", payload, extraHeaders, ct);
+        int promptTokens = 0, totalTokens = 0;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+            {
+                if (u.TryGetProperty("prompt_tokens", out var pt) && pt.TryGetInt32(out var ptv)) promptTokens = ptv;
+                if (u.TryGetProperty("total_tokens", out var tt) && tt.TryGetInt32(out var ttv)) totalTokens = ttv;
+                if (totalTokens == 0 && promptTokens > 0) totalTokens = promptTokens;
+                if (promptTokens == 0 && totalTokens > 0) promptTokens = totalTokens;
+            }
+            else if (root.TryGetProperty("meta", out var meta) &&
+                     meta.TryGetProperty("billed_units", out var bu) &&
+                     bu.TryGetProperty("search_units", out var su) &&
+                     su.TryGetInt32(out var suv))
+            {
+                promptTokens = totalTokens = Math.Max(0, suv);
+            }
+        }
+        catch { /* upstream non-JSON usage metadata; body still passed through */ }
+        return (raw, promptTokens, totalTokens);
+    }
+
+    public async Task<(byte[] Body, Usage? Usage, int ImageCount)> GenerateImageAsync(
+        byte[] originalPayload, string clientModel, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default)
+    {
+        var payload = PatchModelBytes(originalPayload, clientModel, upstreamModel) ?? originalPayload;
+        var (raw, _) = await SendMediaJsonAsync($"{_baseUrl}/images/generations", payload, extraHeaders, ct);
+        var (usage, count) = ParseImageResponseMetadata(raw);
+        return (raw, usage, count);
+    }
+
+    public async Task<(byte[] Body, Usage? Usage, int ImageCount)> MultipartImageAsync(
+        string subPath, MultipartRelayPayload form, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default)
+    {
+        using var mp = form.BuildHttpContent(upstreamModel);
+        var (raw, _) = await SendMediaContentAsync($"{_baseUrl}/images/{subPath.TrimStart('/')}", mp, extraHeaders, ct);
+        var (usage, count) = ParseImageResponseMetadata(raw);
+        return (raw, usage, count);
+    }
+
+    public async Task<(byte[] AudioBytes, string ContentType, Usage? Usage)> SpeechAsync(
+        byte[] originalPayload, string clientModel, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default)
+    {
+        var payload = PatchModelBytes(originalPayload, clientModel, upstreamModel) ?? originalPayload;
+        var (raw, ctHeader) = await SendMediaJsonAsync($"{_baseUrl}/audio/speech", payload, extraHeaders, ct);
+        return (raw, ctHeader ?? "audio/mpeg", null);
+    }
+
+    public async Task<(byte[] Body, string ContentType, decimal? DurationSeconds, Usage? Usage)> TranscribeOrTranslateAsync(
+        string subPath, MultipartRelayPayload form, string upstreamModel,
+        Dictionary<string, string>? extraHeaders = null, CancellationToken ct = default)
+    {
+        using var mp = form.BuildHttpContent(upstreamModel);
+        var (raw, ctHeader) = await SendMediaContentAsync($"{_baseUrl}/audio/{subPath.TrimStart('/')}", mp, extraHeaders, ct);
+        decimal? duration = null;
+        Usage? usage = null;
+        if (string.IsNullOrEmpty(ctHeader) || ctHeader.Contains("json", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("duration", out var dEl) && dEl.TryGetDecimal(out var dVal) && dVal > 0)
+                    duration = dVal;
+                if (root.TryGetProperty("usage", out var uEl) && uEl.ValueKind == JsonValueKind.Object)
+                    usage = uEl.Deserialize<Usage>(JsonOpts);
+            }
+            catch { }
+        }
+        return (raw, ctHeader ?? "application/json", duration, usage);
+    }
+
+    private async Task<(byte[] Body, string? ContentType)> SendMediaJsonAsync(
+        string url, byte[] payload, Dictionary<string, string>? extraHeaders, CancellationToken ct)
+    {
+        using var content = new ByteArrayContent(payload);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        return await SendMediaContentAsync(url, content, extraHeaders, ct);
+    }
+
+    private async Task<(byte[] Body, string? ContentType)> SendMediaContentAsync(
+        string url, HttpContent content, Dictionary<string, string>? extraHeaders, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        SetHeaders(req);
+        if (extraHeaders is not null)
+        {
+            foreach (var kv in extraHeaders)
+                req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+        }
+        req.Content = content;
+        using var resp = await _http.SendAsync(req, ct);
+        var raw = await resp.Content.ReadAsByteArrayAsync(ct);
+        if (!resp.IsSuccessStatusCode)
+            throw new UpstreamException(resp.StatusCode, Encoding.UTF8.GetString(raw));
+        return (raw, resp.Content.Headers.ContentType?.ToString());
+    }
+
+    private static (Usage? Usage, int ImageCount) ParseImageResponseMetadata(byte[] raw)
+    {
+        Usage? usage = null;
+        int count = 1;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array && data.GetArrayLength() > 0)
+                count = data.GetArrayLength();
+            if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                usage = u.Deserialize<Usage>(JsonOpts);
+        }
+        catch { }
+        return (usage, Math.Max(1, count));
     }
 
     /// <summary>Fetch models from GET {baseUrl}/models (OpenAI-compatible).</summary>

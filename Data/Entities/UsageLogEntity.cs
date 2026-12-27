@@ -16,8 +16,35 @@ public class UsageLogEntity
     public string ApiKeyName { get; set; } = "";
     public int? UserId { get; set; }
     public int? ApiKeyId { get; set; }
+    /// <summary>Actual billed amount in atomic 1e-10 CNY units (after rate multiplier).</summary>
     public long Cost { get; set; }
+    /// <summary>Unmultiplied base catalog/model cost in atomic 1e-10 CNY units.</summary>
+    public long BaseCost { get; set; }
+    /// <summary>Estimated upstream procurement cost = BaseCost * Service.CostMultiplier (1e-10 CNY).</summary>
+    public long UpstreamCost { get; set; }
+    public long InputCost { get; set; }
+    public long OutputCost { get; set; }
+    public long CacheCreationCost { get; set; }
+    public long CacheReadCost { get; set; }
+    public long ReasoningCost { get; set; }
+    public decimal RateMultiplier { get; set; } = 1.0m;
+    public decimal ServiceCostMultiplier { get; set; } = 1.0m;
+    public int? GroupId { get; set; }
+    [MaxLength(100)]
+    public string GroupName { get; set; } = "";
+    public int? SubscriptionId { get; set; }
+    [MaxLength(20)]
+    public string BillingType { get; set; } = ""; // balance | subscription | admin | free
+    public bool LongContextApplied { get; set; }
+    public decimal UsdToCnyRate { get; set; } = 7.20m;
+    /// <summary>Trace correlation ID (X-Request-Id or generated). Non-unique.</summary>
+    [MaxLength(128)]
     public string RequestId { get; set; } = "";
+    /// <summary>Billing idempotency key (client Idempotency-Key or server-generated).</summary>
+    [MaxLength(256)]
+    public string IdempotencyKey { get; set; } = "";
+    [MaxLength(64)]
+    public string RequestHash { get; set; } = "";
     public string BillingStatus { get; set; } = "unbilled";
 
     [MaxLength(128)]

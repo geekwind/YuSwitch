@@ -34,6 +34,7 @@ public static class AdminEndpoints
         g.MapPost("/services/{id}/clone", CloneService);
 
         // Models
+        g.MapGet("/models", ListAllModels);
         g.MapGet("/services/{id}/models", ListModels);
         g.MapPost("/services/{id}/models", CreateModel);
         g.MapPut("/models/{id}", UpdateModel);
@@ -41,12 +42,20 @@ public static class AdminEndpoints
 
         // API keys
         g.MapGet("/apikeys", ListApiKeys);
+        g.MapGet("/apikeys/concurrency", GetApiKeysConcurrency);
         g.MapPost("/apikeys", CreateApiKey);
         g.MapPut("/apikeys/{id}", UpdateApiKey);
         g.MapDelete("/apikeys/{id}", DeleteApiKey);
         // One-click wiring of a local Claude Code / Codex CLI to this gateway:
         // detect install + config, back up the existing config, write ours.
         g.MapPost("/apikeys/{id}/wire", WireCli);
+
+        // Users & Credits (billing accounts)
+        g.MapGet("/users", ListUsers);
+        g.MapPost("/users", CreateUser);
+        g.MapPut("/users/{id}", UpdateUser);
+        g.MapGet("/users/{id}/credits", GetUserCredits);
+        g.MapPost("/users/{id}/credits", AdjustUserCredits);
 
         // Config export / import (services + models + gateway keys)
         g.MapGet("/export", ExportConfig);
@@ -83,6 +92,9 @@ public static class AdminEndpoints
 
         // Seed demo config
         g.MapPost("/seed", Seed);
+
+        // P0-P2 billing catalog, groups, multipliers, subscriptions
+        AdminBillingEndpoints.Map(g);
 
         return app;
     }
@@ -229,6 +241,7 @@ public static class AdminEndpoints
         existing.ServerUrl = svc.ServerUrl.Trim();
         existing.Weight = svc.Weight;
         existing.Priority = svc.Priority;
+        existing.CostMultiplier = svc.CostMultiplier >= 0 ? svc.CostMultiplier : 1.0m;
         // Masked credential values (from ListServices) mean "unchanged" — keep
         // the stored secret; only genuinely edited keys overwrite.
         existing.CredentialsJson = MergeCredentialsJson(existing.CredentialsJson, svc.CredentialsJson);
@@ -297,6 +310,7 @@ public static class AdminEndpoints
             ServerUrl = src.ServerUrl,
             Weight = src.Weight,
             Priority = src.Priority,
+            CostMultiplier = src.CostMultiplier,
             CredentialsJson = src.CredentialsJson,
             LimitJson = src.LimitJson,
             ModelRedirectJson = src.ModelRedirectJson,
@@ -315,6 +329,15 @@ public static class AdminEndpoints
                 SupportsTools = m.SupportsTools,
                 SupportsReasoning = m.SupportsReasoning,
                 SupportsEmbeddings = m.SupportsEmbeddings,
+                InputPricePer1M = m.InputPricePer1M,
+                OutputPricePer1M = m.OutputPricePer1M,
+                CacheReadPricePer1M = m.CacheReadPricePer1M,
+                CacheCreationPricePer1M = m.CacheCreationPricePer1M,
+                ReasoningPricePer1M = m.ReasoningPricePer1M,
+                LongContextThreshold = m.LongContextThreshold,
+                LongContextInputMultiplier = m.LongContextInputMultiplier,
+                LongContextOutputMultiplier = m.LongContextOutputMultiplier,
+                Currency = string.IsNullOrWhiteSpace(m.Currency) ? "USD" : m.Currency.Trim().ToUpperInvariant(),
             });
         }
         db.Services.Add(copy);
@@ -325,45 +348,141 @@ public static class AdminEndpoints
 
     // --- Models ---
 
+    private static async Task<IResult> ListAllModels(
+        [FromServices] IDbContextFactory<AppDbContext> dbf)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var rows = await db.Models.AsNoTracking()
+            .OrderBy(m => m.Service.Name)
+            .ThenBy(m => m.ModelName)
+            .Select(m => new
+            {
+                m.Id,
+                m.ServiceId,
+                ServiceName = m.Service.Name,
+                ProviderType = m.Service.ProviderType,
+                ServiceEnabled = m.Service.Enabled,
+                m.ModelName,
+                m.UpstreamModel,
+                m.Aliases,
+                m.Enabled,
+                m.SupportsVision,
+                m.SupportsTools,
+                m.SupportsReasoning,
+                m.SupportsEmbeddings,
+                m.SupportsRerank,
+                m.SupportsImageGen,
+                m.SupportsAudio,
+                m.InputPricePer1M,
+                m.OutputPricePer1M,
+                m.CacheReadPricePer1M,
+                m.CacheCreationPricePer1M,
+                m.ReasoningPricePer1M,
+                m.PricePerImage,
+                m.PricePer1MChars,
+                m.PricePerAudioMinute,
+                m.LongContextThreshold,
+                m.LongContextInputMultiplier,
+                m.LongContextOutputMultiplier,
+                m.Currency,
+                m.UpstreamCurrency,
+                m.UpstreamInputPricePer1M,
+                m.UpstreamOutputPricePer1M,
+                m.UpstreamCacheReadPricePer1M,
+                m.UpstreamCacheCreationPricePer1M,
+                m.UpstreamReasoningPricePer1M,
+            })
+            .ToListAsync();
+        return Results.Json(rows, AdminJsonOpts);
+    }
+
     private static async Task<IResult> ListModels(
         int id, [FromServices] IDbContextFactory<AppDbContext> dbf) =>
         await QueryAsync(dbf, db => db.Models.Where(m => m.ServiceId == id).AsNoTracking().ToListAsync());
+
+    private static Dictionary<string, string> ValidateModelPricing(ModelEntity model)
+    {
+        var errors = new Dictionary<string, string>();
+        if (string.IsNullOrWhiteSpace(model.ModelName))
+            errors["modelName"] = "模型名称不能为空";
+        if (model.InputPricePer1M < 0) errors["inputPricePer1M"] = "输入单价不能为负数";
+        if (model.OutputPricePer1M < 0) errors["outputPricePer1M"] = "输出单价不能为负数";
+        if (model.CacheReadPricePer1M < 0) errors["cacheReadPricePer1M"] = "缓存读取单价不能为负数";
+        if (model.CacheCreationPricePer1M < 0) errors["cacheCreationPricePer1M"] = "缓存写入单价不能为负数";
+        if (model.ReasoningPricePer1M < 0) errors["reasoningPricePer1M"] = "推理单价不能为负数";
+        if (model.PricePerImage < 0) errors["pricePerImage"] = "图片单价不能为负数";
+        if (model.PricePer1MChars < 0) errors["pricePer1MChars"] = "语音字符单价不能为负数";
+        if (model.PricePerAudioMinute < 0) errors["pricePerAudioMinute"] = "音频分钟单价不能为负数";
+        if (model.LongContextThreshold < 0) errors["longContextThreshold"] = "长上下文阈值不能为负数";
+        if (model.UpstreamInputPricePer1M < 0) errors["upstreamInputPricePer1M"] = "上游输入采购价不能为负数";
+        if (model.UpstreamOutputPricePer1M < 0) errors["upstreamOutputPricePer1M"] = "上游输出采购价不能为负数";
+        if (model.UpstreamCacheReadPricePer1M < 0) errors["upstreamCacheReadPricePer1M"] = "上游缓存读采购价不能为负数";
+        if (model.UpstreamCacheCreationPricePer1M < 0) errors["upstreamCacheCreationPricePer1M"] = "上游缓存写采购价不能为负数";
+        if (model.UpstreamReasoningPricePer1M < 0) errors["upstreamReasoningPricePer1M"] = "上游推理采购价不能为负数";
+        return errors;
+    }
+
+    private static void ApplyModelFields(ModelEntity target, ModelEntity source)
+    {
+        target.ModelName = source.ModelName.Trim();
+        target.UpstreamModel = source.UpstreamModel?.Trim() ?? "";
+        target.Aliases = source.Aliases?.Trim() ?? "";
+        target.Enabled = source.Enabled;
+        target.SupportsVision = source.SupportsVision;
+        target.SupportsTools = source.SupportsTools;
+        target.SupportsReasoning = source.SupportsReasoning;
+        target.SupportsEmbeddings = source.SupportsEmbeddings;
+        target.SupportsRerank = source.SupportsRerank;
+        target.SupportsImageGen = source.SupportsImageGen;
+        target.SupportsAudio = source.SupportsAudio;
+        target.InputPricePer1M = source.InputPricePer1M;
+        target.OutputPricePer1M = source.OutputPricePer1M;
+        target.CacheReadPricePer1M = source.CacheReadPricePer1M;
+        target.CacheCreationPricePer1M = source.CacheCreationPricePer1M;
+        target.ReasoningPricePer1M = source.ReasoningPricePer1M;
+        target.PricePerImage = Math.Max(0m, source.PricePerImage);
+        target.PricePer1MChars = Math.Max(0m, source.PricePer1MChars);
+        target.PricePerAudioMinute = Math.Max(0m, source.PricePerAudioMinute);
+        target.LongContextThreshold = Math.Max(0, source.LongContextThreshold);
+        target.LongContextInputMultiplier = source.LongContextInputMultiplier > 0 ? source.LongContextInputMultiplier : 1.0m;
+        target.LongContextOutputMultiplier = source.LongContextOutputMultiplier > 0 ? source.LongContextOutputMultiplier : 1.0m;
+        target.Currency = string.IsNullOrWhiteSpace(source.Currency) ? "USD" : source.Currency.Trim().ToUpperInvariant();
+        target.UpstreamCurrency = string.IsNullOrWhiteSpace(source.UpstreamCurrency) ? "" : source.UpstreamCurrency.Trim().ToUpperInvariant();
+        target.UpstreamInputPricePer1M = Math.Max(0m, source.UpstreamInputPricePer1M);
+        target.UpstreamOutputPricePer1M = Math.Max(0m, source.UpstreamOutputPricePer1M);
+        target.UpstreamCacheReadPricePer1M = Math.Max(0m, source.UpstreamCacheReadPricePer1M);
+        target.UpstreamCacheCreationPricePer1M = Math.Max(0m, source.UpstreamCacheCreationPricePer1M);
+        target.UpstreamReasoningPricePer1M = Math.Max(0m, source.UpstreamReasoningPricePer1M);
+    }
 
     private static async Task<IResult> CreateModel(
         int id, [FromBody] ModelEntity model, [FromServices] IDbContextFactory<AppDbContext> dbf,
         [FromServices] ConfigService config)
     {
-        if (string.IsNullOrWhiteSpace(model.ModelName))
-            return ValidationError(new() { ["modelName"] = "模型名称不能为空" });
+        var errors = ValidateModelPricing(model);
+        if (errors.Count > 0) return ValidationError(errors);
         await using var db = await dbf.CreateDbContextAsync();
         model.ServiceId = id;
-        model.ModelName = model.ModelName.Trim();
+        ApplyModelFields(model, model);
         db.Models.Add(model);
         await db.SaveChangesAsync();
         await config.ReloadAsync();
-        return Results.Json(model);
+        return Results.Json(model, AdminJsonOpts);
     }
 
     private static async Task<IResult> UpdateModel(
         int id, [FromBody] ModelEntity model, [FromServices] IDbContextFactory<AppDbContext> dbf,
         [FromServices] ConfigService config)
     {
+        var errors = ValidateModelPricing(model);
+        if (errors.Count > 0) return ValidationError(errors);
         await using var db = await dbf.CreateDbContextAsync();
         var existing = await db.Models.FindAsync(id);
         if (existing is null) return Results.NotFound();
-        if (string.IsNullOrWhiteSpace(model.ModelName))
-            return Results.BadRequest("ModelName is required");
-        existing.ModelName = model.ModelName.Trim();
-        existing.UpstreamModel = model.UpstreamModel?.Trim() ?? "";
-        existing.Aliases = model.Aliases?.Trim() ?? "";
-        existing.Enabled = model.Enabled;
-        existing.SupportsVision = model.SupportsVision;
-        existing.SupportsTools = model.SupportsTools;
-        existing.SupportsReasoning = model.SupportsReasoning;
-        existing.SupportsEmbeddings = model.SupportsEmbeddings;
+        ApplyModelFields(existing, model);
         await db.SaveChangesAsync();
         await config.ReloadAsync();
-        return Results.Json(existing);
+        return Results.Json(existing, AdminJsonOpts);
     }
 
     private static async Task<IResult> DeleteModel(
@@ -382,8 +501,88 @@ public static class AdminEndpoints
     // --- API Keys ---
 
     private static async Task<IResult> ListApiKeys(
-        [FromServices] IDbContextFactory<AppDbContext> dbf) =>
-        await QueryAsync(dbf, db => db.ApiKeys.AsNoTracking().ToListAsync());
+        [FromServices] IDbContextFactory<AppDbContext> dbf,
+        [FromServices] ApiKeyLimiter limiter)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var rawRows = await db.ApiKeys.AsNoTracking()
+            .Select(k => new
+            {
+                k.Id,
+                k.KeyValue,
+                k.Name,
+                k.Enabled,
+                k.UserId,
+                OwnerEmail = k.OwnerUser != null ? k.OwnerUser.Email : null,
+                OwnerUsername = k.OwnerUser != null ? k.OwnerUser.Username : null,
+                k.GroupId,
+                GroupName = k.Group != null ? k.Group.Name : null,
+                k.QuotaLimit,
+                k.QuotaUsed,
+                k.RateLimit5h,
+                k.RateLimit1d,
+                k.RateLimit7d,
+                k.Usage5h,
+                k.Usage1d,
+                k.Usage7d,
+                k.AllowedModels,
+                k.QpmLimit,
+                k.MaxConcurrency,
+                k.DailyQuota,
+                k.IpAllowlist,
+                k.ExpiresAt,
+                k.CreatedAt,
+            })
+            .ToListAsync();
+        var rows = rawRows.Select(k => new
+        {
+            k.Id,
+            k.KeyValue,
+            k.Name,
+            k.Enabled,
+            k.UserId,
+            k.OwnerEmail,
+            k.OwnerUsername,
+            k.GroupId,
+            k.GroupName,
+            k.QuotaLimit,
+            k.QuotaUsed,
+            k.RateLimit5h,
+            k.RateLimit1d,
+            k.RateLimit7d,
+            k.Usage5h,
+            k.Usage1d,
+            k.Usage7d,
+            k.AllowedModels,
+            k.QpmLimit,
+            k.MaxConcurrency,
+            InFlight = limiter.GetInFlight(k.Id),
+            k.DailyQuota,
+            k.IpAllowlist,
+            k.ExpiresAt,
+            CreatedAt = DateTime.SpecifyKind(k.CreatedAt, DateTimeKind.Local),
+        });
+        return Results.Json(rows, AdminJsonOpts);
+    }
+
+    private static IResult GetApiKeysConcurrency(
+        [FromServices] ApiKeyLimiter limiter,
+        [FromServices] ConfigService config)
+    {
+        var live = limiter.GetAllInFlight();
+        var keys = config.Snapshot.ApiKeys.Select(k => new
+        {
+            k.Id,
+            k.Name,
+            k.MaxConcurrency,
+            InFlight = live.GetValueOrDefault(k.Id, 0),
+        });
+        return Results.Json(new
+        {
+            TotalInFlight = limiter.TotalInFlight(),
+            Keys = keys,
+        }, AdminJsonOpts);
+    }
 
     private static async Task<IResult> CreateApiKey(
         [FromBody] ApiKeyEntity key, [FromServices] IDbContextFactory<AppDbContext> dbf,
@@ -396,14 +595,28 @@ public static class AdminEndpoints
         // clients — refuse up front.
         if (await db.ApiKeys.AnyAsync(k => k.KeyValue == key.KeyValue))
             return ValidationError(new() { ["keyValue"] = "该 Key 值已存在" });
+        if (key.UserId is int uid && !await db.Users.AnyAsync(u => u.Id == uid))
+            return ValidationError(new() { ["userId"] = "指定的用户不存在" });
+        if (key.GroupId is int gid && !await db.Groups.AnyAsync(g => g.Id == gid))
+            return ValidationError(new() { ["groupId"] = "指定的分组不存在" });
+        key.OwnerUser = null;
+        key.Group = null;
+        key.Name = key.Name?.Trim() ?? "";
+        key.KeyValue = key.KeyValue.Trim();
+        key.AllowedModels = string.IsNullOrWhiteSpace(key.AllowedModels) ? "*" : key.AllowedModels.Trim();
+        key.QuotaLimit = Math.Max(0, key.QuotaLimit);
+        key.MaxConcurrency = Math.Max(0, key.MaxConcurrency);
+        key.RateLimit5h = Math.Max(0, key.RateLimit5h);
+        key.RateLimit1d = Math.Max(0, key.RateLimit1d);
+        key.RateLimit7d = Math.Max(0, key.RateLimit7d);
         db.ApiKeys.Add(key);
         await db.SaveChangesAsync();
         await config.ReloadAsync();
-        return Results.Json(key);
+        return Results.Json(key, AdminJsonOpts);
     }
 
     /// <summary>Edit an existing gateway key in place (name / allowlist / enabled /
-    /// key value) so rotating a permission doesn't force clients onto a new key.</summary>
+    /// key value / owner user / group / spend limits) so rotating a permission doesn't force clients onto a new key.</summary>
     private static async Task<IResult> UpdateApiKey(
         int id, [FromBody] ApiKeyEntity key, [FromServices] IDbContextFactory<AppDbContext> dbf,
         [FromServices] ConfigService config)
@@ -415,17 +628,289 @@ public static class AdminEndpoints
             return ValidationError(new() { ["keyValue"] = "Key 值不能为空" });
         if (await db.ApiKeys.AnyAsync(k => k.Id != id && k.KeyValue == key.KeyValue))
             return ValidationError(new() { ["keyValue"] = "该 Key 值已存在" });
+        if (key.UserId is int uid && !await db.Users.AnyAsync(u => u.Id == uid))
+            return ValidationError(new() { ["userId"] = "指定的用户不存在" });
+        if (key.GroupId is int gid && !await db.Groups.AnyAsync(g => g.Id == gid))
+            return ValidationError(new() { ["groupId"] = "指定的分组不存在" });
         existing.Name = key.Name?.Trim() ?? "";
         existing.KeyValue = key.KeyValue.Trim();
+        existing.UserId = key.UserId;
+        existing.GroupId = key.GroupId;
         existing.AllowedModels = string.IsNullOrWhiteSpace(key.AllowedModels) ? "*" : key.AllowedModels.Trim();
         existing.Enabled = key.Enabled;
         existing.QpmLimit = Math.Max(0, key.QpmLimit);
+        existing.MaxConcurrency = Math.Max(0, key.MaxConcurrency);
         existing.DailyQuota = Math.Max(0, key.DailyQuota);
+        existing.QuotaLimit = Math.Max(0, key.QuotaLimit);
+        existing.RateLimit5h = Math.Max(0, key.RateLimit5h);
+        existing.RateLimit1d = Math.Max(0, key.RateLimit1d);
+        existing.RateLimit7d = Math.Max(0, key.RateLimit7d);
         existing.IpAllowlist = key.IpAllowlist?.Trim() ?? "";
         existing.ExpiresAt = key.ExpiresAt;
         await db.SaveChangesAsync();
         await config.ReloadAsync();
-        return Results.Json(existing);
+        return Results.Json(existing, AdminJsonOpts);
+    }
+
+    // --- Users & Credits ---
+
+    private sealed record AdminCreateUserBody(
+        string Email,
+        string? Username,
+        string Password,
+        long InitialBalanceCents = 0,
+        bool Enabled = true,
+        string Status = "active",
+        decimal? InitialBalanceYuan = null,
+        string Role = "user");
+
+    private sealed record AdminUpdateUserBody(
+        string? Username,
+        string? Status,
+        bool Enabled,
+        string? Password,
+        string? Role = null);
+
+    private sealed record AdminAdjustCreditsBody(
+        long AmountCents,
+        string? Kind,
+        string? Reference,
+        string? Note,
+        decimal? AmountYuan = null,
+        string? Currency = null);
+
+    private static async Task<IResult> ListUsers(
+        [FromServices] IDbContextFactory<AppDbContext> dbf, CancellationToken ct)
+    {
+        await using var db = await dbf.CreateDbContextAsync(ct);
+        var keyCounts = await db.ApiKeys.AsNoTracking()
+            .Where(k => k.UserId != null)
+            .GroupBy(k => k.UserId!.Value)
+            .Select(g => new { UserId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.UserId, x => x.Count, ct);
+        var subCounts = await db.UserSubscriptions.AsNoTracking()
+            .Where(s => s.Status == "active")
+            .GroupBy(s => s.UserId)
+            .Select(g => new { UserId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.UserId, x => x.Count, ct);
+        var users = await db.Users.AsNoTracking()
+            .OrderBy(u => u.Id)
+            .Select(u => new
+            {
+                u.Id,
+                u.Email,
+                u.Username,
+                u.Role,
+                u.Balance,
+                u.TotalSpent,
+                u.Status,
+                u.Enabled,
+                u.EmailVerified,
+                u.CreatedAt,
+                u.UpdatedAt,
+            })
+            .ToListAsync(ct);
+        var result = users.Select(u => new
+        {
+            u.Id,
+            u.Email,
+            u.Username,
+            u.Role,
+            u.Balance,
+            BalanceCny = BillingPrecision.ToCny(u.Balance),
+            u.TotalSpent,
+            TotalSpentCny = BillingPrecision.ToCny(u.TotalSpent),
+            u.Status,
+            u.Enabled,
+            u.EmailVerified,
+            u.CreatedAt,
+            u.UpdatedAt,
+            ApiKeyCount = keyCounts.TryGetValue(u.Id, out var c) ? c : 0,
+            ActiveSubCount = subCounts.TryGetValue(u.Id, out var sc) ? sc : 0,
+        });
+        return Results.Json(result, AdminJsonOpts);
+    }
+
+    private static async Task<IResult> CreateUser(
+        [FromBody] AdminCreateUserBody body,
+        [FromServices] UserService users,
+        CancellationToken ct)
+    {
+        var initialAtomic = body.InitialBalanceYuan is { } yuan
+            ? BillingPrecision.ToAtomicCny(yuan)
+            : body.InitialBalanceCents;
+        var errors = new Dictionary<string, string>();
+        if (string.IsNullOrWhiteSpace(body.Email) || !body.Email.Contains('@'))
+            errors["email"] = "请输入合法的邮箱地址";
+        if (string.IsNullOrEmpty(body.Password) || body.Password.Length < 6 || body.Password.Length > 256)
+            errors["password"] = "密码长度需在 6-256 位之间";
+        var role = string.IsNullOrWhiteSpace(body.Role) ? "user" : body.Role.Trim().ToLowerInvariant();
+        if (role is not ("user" or "admin"))
+            errors["role"] = "角色仅支持 user / admin";
+        if (initialAtomic < 0)
+            errors["initialBalanceCents"] = "初始余额不能为负数";
+        if (errors.Count > 0) return ValidationError(errors);
+
+        try
+        {
+            var user = await users.CreateUserAsync(
+                body.Email, body.Username, body.Password,
+                initialAtomic, body.Enabled, body.Status, ct, role);
+            return Results.Json(new
+            {
+                user.Id, user.Email, user.Username, user.Role, user.Balance,
+                BalanceCny = BillingPrecision.ToCny(user.Balance),
+                user.TotalSpent,
+                TotalSpentCny = BillingPrecision.ToCny(user.TotalSpent),
+                user.Status, user.Enabled, user.EmailVerified, user.CreatedAt, user.UpdatedAt,
+                ApiKeyCount = 0,
+                ActiveSubCount = 0,
+            }, AdminJsonOpts, statusCode: 201);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ValidationError(new() { ["email"] = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return ValidationError(new() { ["email"] = ex.Message });
+        }
+    }
+
+    private static async Task<IResult> UpdateUser(
+        int id,
+        [FromBody] AdminUpdateUserBody body,
+        [FromServices] IDbContextFactory<AppDbContext> dbf,
+        [FromServices] UserService userSvc,
+        CancellationToken ct)
+    {
+        await using var db = await dbf.CreateDbContextAsync(ct);
+        var user = await db.Users.FindAsync(new object[] { id }, ct);
+        if (user is null) return Results.NotFound();
+
+        if (!string.IsNullOrWhiteSpace(body.Username))
+        {
+            var uname = body.Username.Trim();
+            if (await db.Users.AnyAsync(u => u.Id != id && u.Username == uname, ct))
+                return ValidationError(new() { ["username"] = "用户名已被占用" });
+            user.Username = uname;
+        }
+        var targetStatus = !string.IsNullOrWhiteSpace(body.Status)
+            ? body.Status.Trim().ToLowerInvariant()
+            : user.Status;
+        if (targetStatus is not ("active" or "disabled" or "suspended"))
+            return ValidationError(new() { ["status"] = "状态仅支持 active / disabled / suspended" });
+
+        var targetRole = !string.IsNullOrWhiteSpace(body.Role)
+            ? body.Role.Trim().ToLowerInvariant()
+            : user.Role;
+        if (targetRole is not ("user" or "admin"))
+            return ValidationError(new() { ["role"] = "角色仅支持 user / admin" });
+
+        if (string.Equals(user.Role, "admin", StringComparison.OrdinalIgnoreCase) &&
+            (targetRole != "admin" || !body.Enabled || targetStatus != "active"))
+        {
+            var otherActiveAdmins = await db.Users.CountAsync(
+                u => u.Id != id && u.Role == "admin" && u.Enabled && u.Status == "active", ct);
+            if (otherActiveAdmins == 0)
+                return ValidationError(new() { ["role"] = "至少需要保留一个启用状态的管理员账户" });
+        }
+
+        if (!string.IsNullOrEmpty(body.Password))
+        {
+            if (body.Password.Length < 6 || body.Password.Length > 256)
+                return ValidationError(new() { ["password"] = "密码长度需在 6-256 位之间" });
+            user.PasswordHash = UserService.HashPassword(body.Password);
+        }
+        user.Status = targetStatus;
+        user.Role = targetRole;
+        user.Enabled = body.Enabled;
+        user.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        userSvc.InvalidateAdminCache();
+        return Results.Json(new
+        {
+            user.Id, user.Email, user.Username, user.Role, user.Balance, user.TotalSpent,
+            user.Status, user.Enabled, user.EmailVerified, user.CreatedAt, user.UpdatedAt,
+        }, AdminJsonOpts);
+    }
+
+    private static async Task<IResult> GetUserCredits(
+        int id,
+        [FromServices] IDbContextFactory<AppDbContext> dbf,
+        CancellationToken ct)
+    {
+        await using var db = await dbf.CreateDbContextAsync(ct);
+        var user = await db.Users.AsNoTracking()
+            .Where(u => u.Id == id)
+            .Select(u => new { u.Id, u.Email, u.Username, u.Balance, u.TotalSpent, u.Status, u.Enabled })
+            .SingleOrDefaultAsync(ct);
+        if (user is null) return Results.NotFound();
+
+        var rawEntries = await db.CreditLedger.AsNoTracking()
+            .Where(x => x.UserId == id)
+            .OrderByDescending(x => x.Id)
+            .Take(100)
+            .ToListAsync(ct);
+        var entries = rawEntries.Select(x => new
+        {
+            x.Id,
+            x.UserId,
+            x.AmountCents,
+            x.Kind,
+            x.Reference,
+            x.Note,
+            CreatedAt = DateTime.SpecifyKind(x.CreatedAt, DateTimeKind.Utc),
+        });
+        return Results.Json(new { user, entries }, AdminJsonOpts);
+    }
+
+    private static async Task<IResult> AdjustUserCredits(
+        int id,
+        [FromBody] AdminAdjustCreditsBody body,
+        [FromServices] UserService users,
+        [FromServices] AppSettingsService settings,
+        CancellationToken ct)
+    {
+        long deltaAtomic;
+        if (body.AmountYuan is { } yuan)
+        {
+            var converted = BillingPrecision.ConvertCurrencyAmount(yuan, body.Currency, settings.UsdToCnyRate);
+            deltaAtomic = BillingPrecision.ToAtomicCny(converted);
+        }
+        else
+        {
+            deltaAtomic = body.AmountCents;
+        }
+
+        var result = await users.AdjustBalanceAsync(
+            id, deltaAtomic, body.Kind ?? "recharge", body.Reference, body.Note, ct);
+        return result.Status switch
+        {
+            "ok" => Results.Json(new
+            {
+                ok = true,
+                balance = result.Balance,
+                balanceCny = BillingPrecision.ToCny(result.Balance),
+                balanceUsd = BillingPrecision.ToUsd(result.Balance, settings.UsdToCnyRate),
+                entry = result.Entry is null ? null : new
+                {
+                    result.Entry.Id,
+                    result.Entry.UserId,
+                    result.Entry.AmountCents,
+                    amountCny = BillingPrecision.ToCny(result.Entry.AmountCents),
+                    result.Entry.Kind,
+                    result.Entry.Reference,
+                    result.Entry.Note,
+                    result.Entry.CreatedAt,
+                },
+            }, AdminJsonOpts),
+            "not_found" => Results.NotFound(),
+            "invalid_amount" => ValidationError(new() { ["amountCents"] = "变动金额不能为 0" }),
+            "invalid_kind" => ValidationError(new() { ["kind"] = "类型仅支持 recharge / grant / adjustment / refund" }),
+            "insufficient_balance" => ValidationError(new() { ["amountCents"] = $"扣减后余额不能为负数（当前余额 {BillingPrecision.FormatCny(result.Balance)}）" }),
+            _ => Results.BadRequest(new { error = result.Status }),
+        };
     }
 
     private static async Task<IResult> DeleteApiKey(
@@ -703,15 +1188,22 @@ public static class AdminEndpoints
             exportedAt = DateTimeOffset.Now,
             services = services.Select(s => new
             {
-                s.ProviderType, s.Name, s.Enabled, s.ServerUrl, s.Weight, s.Priority,
+                s.ProviderType, s.Name, s.Enabled, s.ServerUrl, s.Weight, s.Priority, s.CostMultiplier,
                 s.CredentialsJson, s.LimitJson, s.ModelRedirectJson, s.ModelMapJson, s.WebSearchJson,
                 models = s.Models.Select(m => new
                 {
                     m.ModelName, m.UpstreamModel, m.Aliases, m.Enabled,
                     m.SupportsVision, m.SupportsTools, m.SupportsReasoning, m.SupportsEmbeddings,
+                    m.SupportsRerank, m.SupportsImageGen, m.SupportsAudio,
+                    m.InputPricePer1M, m.OutputPricePer1M, m.CacheReadPricePer1M,
+                    m.CacheCreationPricePer1M, m.ReasoningPricePer1M,
+                    m.PricePerImage, m.PricePer1MChars, m.PricePerAudioMinute,
+                    m.LongContextThreshold, m.LongContextInputMultiplier, m.LongContextOutputMultiplier,
+                    m.Currency, m.UpstreamCurrency, m.UpstreamInputPricePer1M, m.UpstreamOutputPricePer1M,
+                    m.UpstreamCacheReadPricePer1M, m.UpstreamCacheCreationPricePer1M, m.UpstreamReasoningPricePer1M,
                 }),
             }),
-            apiKeys = keys.Select(k => new { k.KeyValue, k.Name, k.Enabled, k.AllowedModels }),
+            apiKeys = keys.Select(k => new { k.KeyValue, k.Name, k.Enabled, k.AllowedModels, k.UserId, k.MaxConcurrency }),
         };
         return Results.Json(payload, new JsonSerializerOptions
         {
@@ -746,6 +1238,7 @@ public static class AdminEndpoints
                     ServerUrl = GetStr(s, "serverUrl", ""),
                     Weight = GetInt(s, "weight", 1),
                     Priority = GetInt(s, "priority", 0),
+                    CostMultiplier = Math.Max(0m, GetDecimal(s, "costMultiplier", 1.0m)),
                     CredentialsJson = GetStr(s, "credentialsJson", "{}"),
                     LimitJson = GetStr(s, "limitJson", "{}"),
                     ModelRedirectJson = GetStr(s, "modelRedirectJson", "{}"),
@@ -768,6 +1261,27 @@ public static class AdminEndpoints
                             SupportsTools = GetBool(m, "supportsTools"),
                             SupportsReasoning = GetBool(m, "supportsReasoning"),
                             SupportsEmbeddings = GetBool(m, "supportsEmbeddings"),
+                            SupportsRerank = GetBool(m, "supportsRerank"),
+                            SupportsImageGen = GetBool(m, "supportsImageGen"),
+                            SupportsAudio = GetBool(m, "supportsAudio"),
+                            InputPricePer1M = Math.Max(0m, GetDecimal(m, "inputPricePer1M", 0m)),
+                            OutputPricePer1M = Math.Max(0m, GetDecimal(m, "outputPricePer1M", 0m)),
+                            CacheReadPricePer1M = Math.Max(0m, GetDecimal(m, "cacheReadPricePer1M", 0m)),
+                            CacheCreationPricePer1M = Math.Max(0m, GetDecimal(m, "cacheCreationPricePer1M", 0m)),
+                            ReasoningPricePer1M = Math.Max(0m, GetDecimal(m, "reasoningPricePer1M", 0m)),
+                            PricePerImage = Math.Max(0m, GetDecimal(m, "pricePerImage", 0m)),
+                            PricePer1MChars = Math.Max(0m, GetDecimal(m, "pricePer1MChars", 0m)),
+                            PricePerAudioMinute = Math.Max(0m, GetDecimal(m, "pricePerAudioMinute", 0m)),
+                            LongContextThreshold = Math.Max(0, GetInt(m, "longContextThreshold", 0)),
+                            LongContextInputMultiplier = Math.Max(1.0m, GetDecimal(m, "longContextInputMultiplier", 1.0m)),
+                            LongContextOutputMultiplier = Math.Max(1.0m, GetDecimal(m, "longContextOutputMultiplier", 1.0m)),
+                            Currency = GetStr(m, "currency", "USD"),
+                            UpstreamCurrency = GetStr(m, "upstreamCurrency", ""),
+                            UpstreamInputPricePer1M = Math.Max(0m, GetDecimal(m, "upstreamInputPricePer1M", 0m)),
+                            UpstreamOutputPricePer1M = Math.Max(0m, GetDecimal(m, "upstreamOutputPricePer1M", 0m)),
+                            UpstreamCacheReadPricePer1M = Math.Max(0m, GetDecimal(m, "upstreamCacheReadPricePer1M", 0m)),
+                            UpstreamCacheCreationPricePer1M = Math.Max(0m, GetDecimal(m, "upstreamCacheCreationPricePer1M", 0m)),
+                            UpstreamReasoningPricePer1M = Math.Max(0m, GetDecimal(m, "upstreamReasoningPricePer1M", 0m)),
                         });
                     }
                 }
@@ -780,16 +1294,21 @@ public static class AdminEndpoints
         if (body.TryGetProperty("apiKeys", out var apiKeys) && apiKeys.ValueKind == JsonValueKind.Array)
         {
             var existingKeys = (await db.ApiKeys.Select(k => k.KeyValue).ToListAsync()).ToHashSet();
+            var validUserIds = (await db.Users.Select(u => u.Id).ToListAsync()).ToHashSet();
             foreach (var k in apiKeys.EnumerateArray())
             {
                 var kv = GetStr(k, "keyValue", "");
                 if (kv.Length == 0 || existingKeys.Contains(kv)) { keySkipped++; continue; }
+                int? importedUserId = null;
+                if (k.TryGetProperty("userId", out var uidEl) && uidEl.ValueKind == JsonValueKind.Number && uidEl.TryGetInt32(out var uidVal) && validUserIds.Contains(uidVal))
+                    importedUserId = uidVal;
                 db.ApiKeys.Add(new ApiKeyEntity
                 {
                     KeyValue = kv,
                     Name = GetStr(k, "name", ""),
                     Enabled = GetBool(k, "enabled"),
                     AllowedModels = GetStr(k, "allowedModels", "*"),
+                    UserId = importedUserId,
                 });
                 existingKeys.Add(kv);
                 keyAdded++;
@@ -812,6 +1331,8 @@ public static class AdminEndpoints
         e.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.True;
     private static int GetInt(JsonElement e, string prop, int fallback) =>
         e.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
+    private static decimal GetDecimal(JsonElement e, string prop, decimal fallback) =>
+        e.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDecimal(out var d) ? d : fallback;
 
     // --- Usage / test / seed ---
 
@@ -869,7 +1390,7 @@ public static class AdminEndpoints
             limit = lim,
             items = logs.Select(l => new
             {
-                timestamp = l.Timestamp,
+                timestamp = DateTime.SpecifyKind(l.Timestamp, DateTimeKind.Local),
                 model = l.Model,
                 upstreamModel = l.UpstreamModel,
                 service = l.ServiceName,
@@ -884,6 +1405,25 @@ public static class AdminEndpoints
                 cacheCreationTokens = l.CacheCreationTokens,
                 cacheReadTokens = l.CacheReadTokens,
                 cacheHit = l.CacheHit,
+                cost = l.Cost,
+                baseCost = l.BaseCost,
+                upstreamCost = l.UpstreamCost,
+                inputCost = l.InputCost,
+                outputCost = l.OutputCost,
+                cacheCreationCost = l.CacheCreationCost,
+                cacheReadCost = l.CacheReadCost,
+                reasoningCost = l.ReasoningCost,
+                rateMultiplier = l.RateMultiplier,
+                serviceCostMultiplier = l.ServiceCostMultiplier,
+                groupId = l.GroupId,
+                groupName = l.GroupName,
+                subscriptionId = l.SubscriptionId,
+                billingType = l.BillingType,
+                longContextApplied = l.LongContextApplied,
+                usdToCnyRate = l.UsdToCnyRate,
+                billingStatus = l.BillingStatus,
+                userId = l.UserId,
+                requestId = string.IsNullOrEmpty(l.RequestId) ? null : l.RequestId,
                 latencyMs = l.LatencyMs,
                 ttftMs = l.TtftMs,
                 stream = l.Stream,
@@ -938,6 +1478,7 @@ public static class AdminEndpoints
             [AppSettingsService.KeyRateLimitEnabled] = settings.RateLimitEnabled ? "true" : "false",
             [AppSettingsService.KeyAllowOpenGateway] = settings.AllowOpenGateway ? "true" : "false",
             [AppSettingsService.KeyUsageLogRetentionDays] = settings.UsageLogRetentionDays.ToString(),
+            [AppSettingsService.KeyUsdToCnyRate] = settings.UsdToCnyRate.ToString(System.Globalization.CultureInfo.InvariantCulture),
         }, AdminJsonOpts);
 
     private static async Task<IResult> SaveSettings(
@@ -974,6 +1515,7 @@ public static class AdminEndpoints
             AppSettingsService.KeyRateLimitEnabled,
             AppSettingsService.KeyAllowOpenGateway,
             AppSettingsService.KeyUsageLogRetentionDays,
+            AppSettingsService.KeyUsdToCnyRate,
         };
         var batch = new Dictionary<string, string>();
         foreach (var key in allowed)
@@ -1129,6 +1671,7 @@ public static class AdminEndpoints
             var name = m.Id;
             if (existing.Contains(name.ToLowerInvariant()))
             { skipped.Add(name); continue; }
+            var caps = InferModelCapabilities(name);
             db.Models.Add(new ModelEntity
             {
                 ServiceId = id,
@@ -1136,10 +1679,13 @@ public static class AdminEndpoints
                 UpstreamModel = name,
                 Aliases = m.DisplayName ?? "",
                 Enabled = true,
-                SupportsTools = true,
-                SupportsVision = false,
-                SupportsReasoning = false,
-                SupportsEmbeddings = false,
+                SupportsTools = caps.Tools,
+                SupportsVision = caps.Vision,
+                SupportsReasoning = caps.Reasoning,
+                SupportsEmbeddings = caps.Embeddings,
+                SupportsRerank = caps.Rerank,
+                SupportsImageGen = caps.ImageGen,
+                SupportsAudio = caps.Audio,
             });
             existing.Add(name.ToLowerInvariant());
             imported.Add(name);
@@ -1147,6 +1693,27 @@ public static class AdminEndpoints
         await db.SaveChangesAsync();
         await config.ReloadAsync();
         return Results.Json(new { ok = true, imported, skipped, total = models.Count }, AdminJsonOpts);
+    }
+
+    internal static (bool Tools, bool Vision, bool Reasoning, bool Embeddings, bool Rerank, bool ImageGen, bool Audio) InferModelCapabilities(string modelName)
+    {
+        var n = modelName.ToLowerInvariant();
+        if (n.Contains("rerank"))
+            return (false, false, false, false, true, false, false);
+        if (n.Contains("embed") || n.Contains("bge-") || n.Contains("text-embedding"))
+            return (false, false, false, true, false, false, false);
+        if (n.Contains("dall-e") || n.Contains("gpt-image") || n.Contains("flux") || n.Contains("cogview") || n.Contains("kolors") || n.Contains("sdxl") || n.Contains("imagen"))
+            return (false, false, false, false, false, true, false);
+        if (n.Contains("tts") || n.Contains("whisper") || n.Contains("transcribe") || n.Contains("cosyvoice") || n.Contains("sensevoice"))
+            return (false, false, false, false, false, false, true);
+
+        var vision = n.Contains("gpt-4o") || n.Contains("gpt-4.1") || n.Contains("gpt-5")
+                  || n.Contains("claude-3") || n.Contains("claude-sonnet-4") || n.Contains("claude-opus-4") || n.Contains("claude-haiku-4")
+                  || n.Contains("gemini") || n.Contains("glm-4v") || n.Contains("glm-5")
+                  || n.Contains("-vl") || n.Contains("pixtral") || n.Contains("llava") || n.Contains("vision");
+        var reasoning = n.StartsWith("o1") || n.StartsWith("o3") || n.StartsWith("o4")
+                     || n.Contains("reasoner") || n.Contains("-r1") || n.Contains("thinking") || n.Contains("glm-5");
+        return (true, vision, reasoning, false, false, false, false);
     }
 
     private static async Task<IResult> TestService(
