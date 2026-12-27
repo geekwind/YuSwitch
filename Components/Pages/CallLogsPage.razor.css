@@ -1,9 +1,3 @@
-/* 调用日志：CSS Grid 表格列模板 */
-.log-table {
-    --eg-gt-cols: 84px minmax(170px, 1.4fr) 120px 56px 116px 64px 76px 76px 36px;
-    --eg-gt-min: 900px;
-}
-
 /* 新日志提示条：视口不在顶部/非首页时替代自动前插，避免内容跳动 */
 .log-newbar {
     display: flex;
@@ -27,20 +21,15 @@
 
 .log-newbar-hint { color: var(--eg-text-3); font-size: 0.78rem; }
 
-/* 网格单元允许收缩 / 截断（默认 min-width:auto 会撑列） */
-.log-table .eg-grow > span { min-width: 0; }
-
-/* 展开行：accent 极淡底，与下方详情面板视觉相连 */
-.log-table .eg-grow.open {
-    background: var(--eg-primary-soft);
-    border-bottom: none;
-}
-
-.log-caret { color: var(--eg-text-3); font-size: 11px; }
-
-/* 展开详情：整宽块（替代原 colspan=9 的 tr/td），与行同滚动宽度 */
+/* ScrollX=max-content 时，跨列详情不能参与表格的固有宽度计算。
+   窄屏按可视区域限制详情宽度，留出展开单元格两侧的内边距。 */
 .eg-logdetail2 {
-    min-width: var(--eg-gt-min);
+    contain: inline-size;
+    box-sizing: border-box;
+    max-width: calc(100cqi - 24px);
+    position: sticky;
+    left: 12px;
+    overflow-wrap: anywhere;
     background: var(--eg-surface-2);
     border-bottom: 1px solid var(--eg-border);
     padding: 14px 16px 16px;
@@ -70,13 +59,13 @@
 /* 详情区：两栏 Prompt/Response + 元信息 */
 .eg-detail-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.9rem;
     margin-bottom: 0.7rem;
 }
 
-@media (max-width: 900px) {
-    .eg-detail-grid { grid-template-columns: 1fr; }
+@container (max-width: 760px) {
+    .eg-detail-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 .eg-detail-label {
@@ -96,7 +85,6 @@
     font-size: 0.82rem;
     color: var(--eg-text-2);
     white-space: pre-wrap;
-    word-break: break-word;
     max-height: 160px;
     overflow-y: auto;
 }
@@ -110,7 +98,7 @@
 }
 
 
-.eg-table-wrap { overflow-x: auto; border-radius: var(--eg-radius-lg); }
+.eg-table-wrap { container-type: inline-size; overflow-x: auto; border-radius: var(--eg-radius-lg); }
 .eg-table-wrap:focus-visible { outline: 2px solid var(--eg-primary); outline-offset: 3px; }
 .eg-empty-panel { border: 1px dashed var(--eg-border-strong); border-radius: var(--eg-radius-lg); min-height: 150px; margin-bottom: 12px; }
 @media (max-width: 720px) { .dashboard-pagehead { flex-direction: column; align-items: stretch; } .eg-alert { align-items: flex-start !important; flex-direction: column; } }

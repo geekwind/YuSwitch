@@ -780,6 +780,44 @@ def portal_views(b, root, name, mobile, dark):
     assert not errors, errors
 
 
+def check_log_expansion(page):
+    """The expanded colspan must not affect ScrollX=max-content column sizing."""
+    table = page.locator(".eg-table-wrap")
+    toggle = table.locator(".ant-table-row-expand-icon").first
+    detail = table.locator(".eg-logdetail2:visible")
+
+    def widths():
+        return table.evaluate(
+            """wrap => [
+                wrap.querySelector('.ant-table-content').scrollWidth,
+                ...Array.from(wrap.querySelectorAll('thead th'), th => th.offsetWidth)
+            ]"""
+        )
+
+    for width in (1440, 390):
+        page.set_viewport_size(dict(width=width, height=960))
+        expect(toggle).to_be_visible()
+        toggle.hover()
+        before = widths()
+        toggle.click()
+        expect(detail).to_be_visible()
+        expect(detail.locator(".eg-detail-box").first).to_contain_text("P" * 512)
+        assert widths() == before
+        assert detail.evaluate(
+            """el => {
+                const wrap = el.closest('.eg-table-wrap').getBoundingClientRect();
+                const rect = el.getBoundingClientRect();
+                return rect.left >= wrap.left - 1 && rect.right <= wrap.right + 1 &&
+                    [el, ...el.querySelectorAll('.eg-detail-box')].every(
+                        node => node.scrollWidth <= node.clientWidth + 1);
+            }"""
+        )
+        toggle.click()
+        expect(detail).to_have_count(0)
+        assert widths() == before
+    page.set_viewport_size(dict(width=1440, height=960))
+
+
 def history_checks(b, root, server):
     """Only run against the disposable DB seeded by workflows()."""
     import sqlite3
@@ -854,6 +892,10 @@ def history_checks(b, root, server):
                 "VALUES (?,0,'test',?,'分页校验',CURRENT_TIMESTAMP)",
                 (uid, ref),
             )
+        db.execute(
+            "UPDATE UsageLogs SET PromptPreview=?,ResponsePreview=?,Error=? WHERE RequestId='qa-110'",
+            ("Long request " * 80 + "\n" + "P" * 512, "响应" * 512, "E" * 200),
+        )
     logs, credits = [
         db.execute(f"SELECT count(*) FROM {table} WHERE UserId=?", (uid,)).fetchone()[0]
         for table in ["UsageLogs", "CreditLedger"]
@@ -864,6 +906,7 @@ def history_checks(b, root, server):
     expect(p.locator(".page:not([inert])")).to_be_visible()
     rows = p.locator(".ant-table-row:visible")
     expect(rows).to_have_count(100)
+    check_log_expansion(p)
     capture(p, out, "logs-first")
     p.locator(".ant-pagination-item-2").click()
     expect(rows).to_have_count(logs - 100)
