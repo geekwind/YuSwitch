@@ -279,13 +279,11 @@ dotnet run -f net10.0 -- --urls "http://localhost:5078"
 
 ### 界面开发与测试
 
-管理控制台使用 Ant Design Blazor 1.6.2。登录页和用户门户使用独立的 React Ant Design 构建，避免匿名浏览器依赖管理员的 Blazor 连接。仓库包含编译后的本地静态资源，普通构建无须安装 Node.js。
+所有页面统一使用 Ant Design Blazor 1.6.2。管理控制台使用 Blazor Server，登录和注册表单由 Blazor 静态服务端渲染，用户门户使用独立的 Blazor WebAssembly 项目 `Portal/`。门户通过同源 `/client/` API 访问账户数据，无需管理员的 `/_blazor` 连接。两类会话按用途分别校验。升级后请重新登录管理员账号。
 
-修改 `Frontend/public.jsx` 或 `Frontend/public.css` 后，先执行以下命令，并将生成的 `wwwroot/js/public.*` 与源码一起提交。
+主项目构建时自动发布并嵌入门户资源，单文件发布和 Docker 构建都只需要 .NET SDK。
 
 ```bash
-npm --prefix Frontend ci
-npm --prefix Frontend run build
 dotnet build YuSwitch.csproj
 dotnet test Tests/YuSwitch.Tests/YuSwitch.Tests.csproj
 ```
@@ -426,7 +424,7 @@ builder.Services.AddDbContextFactory<AppDbContext>(opt =>
 |---|---|
 | 运行时 | .NET 10 (LTS) |
 | Web 框架 | ASP.NET Core 10 Minimal API |
-| UI | Blazor Server、Ant Design Blazor 1.6.2、React Ant Design 5 |
+| UI | Blazor Server、静态 SSR、Blazor WebAssembly、Ant Design Blazor 1.6.2 |
 | ORM | EF Core 10 (SQLite) |
 | 日志 | Serilog (文件滚动) |
 | HTTP 容错 | 网关层自适应故障转移 + 熔断（无隐藏重试） |

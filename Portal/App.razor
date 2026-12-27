@@ -1,0 +1,137 @@
+@inject ClientApi Api
+@inject NavigationManager Nav
+
+<AntContainer />
+@if (account is null && busy)
+{
+    <div class="auth-wrap"><Spin Size="SpinSize.Large" /></div>
+}
+else
+{
+    <div class="portal">
+        <header>
+            <div class="brand"><span class="monogram">禹</span>@(account?.AppName ?? "YuSwitch") · 用户门户</div>
+            <div class="actions">
+                <span>@account?.Email</span>
+                <Button Loading="@busy" OnClick="Refresh">刷新</Button>
+                <Button OnClick="Logout" Disabled="@busy">退出登录</Button>
+            </div>
+        </header>
+        @if (error is not null)
+        {
+            <Alert Type="AlertType.Error" ShowIcon="true">
+                <MessageTemplate>@error <Button Disabled="@busy" OnClick="Refresh">重新加载</Button></MessageTemplate>
+            </Alert>
+        }
+        @if (notice is not null)
+        {
+            <Alert Type="AlertType.Success" ShowIcon="true" Message="@notice" />
+        }
+        @if (account is { } me && offers is not null)
+        {
+            <div class="metrics">
+                <Card>可用余额<strong>@Money(me.BalanceCny)</strong><small>约 @Money(me.BalanceCny / fx, "$") USD</small></Card>
+                <Card>累计消费<strong>@Money(me.TotalSpentCny)</strong><small>约 @Money(me.TotalSpentCny / fx, "$") USD</small></Card>
+                <Card>已启用密钥<strong>@keys.Count(k => k.Enabled)</strong><small>共 @keys.Length 个 API Key</small></Card>
+                <Card>有效订阅<strong>@offers.Subscriptions.Count(s => s.EffectiveStatus == "active")</strong><small>1 USD = ¥@fx</small></Card>
+            </div>
+            <Card>
+                <Tabs @bind-ActiveKey="tab" Animated="false" Class="console-tabs">
+                    @foreach (var item in TabsList)
+                    {
+                        <TabPane Key="@item.Key">
+                            <TabTemplate>@item.Label</TabTemplate>
+                        </TabPane>
+                    }
+                </Tabs>
+                <section class="portal-panel" role="tabpanel" @key="tab">
+                    @switch (tab)
+                    {
+                        case "keys":
+                            <Keys Items="@keys" Groups="@offers.AvailableGroups" Busy="@busy" Submit="Submit" />
+                            break;
+                        case "plans":
+                            <Plans Data="@offers" Busy="@busy" Submit="Submit" />
+                            break;
+                        case "models":
+                            <Models Items="@models" />
+                            break;
+                        default:
+                            <History @key="generation" Credits="@(tab == "credits")" Fx="@fx" />
+                            break;
+                    }
+                </section>
+            </Card>
+        }
+    </div>
+}
+
+@code {
+    private static readonly (string Key, string Label)[] TabsList =
+        [("keys", "我的 API Keys"), ("plans", "订阅套餐"), ("models", "模型与单价"), ("logs", "调用记录"), ("credits", "余额流水")];
+    private string tab = "keys";
+    private string? error, notice;
+    private bool busy;
+    private Account? account;
+    private Offers? offers;
+    private ApiKey[] keys = [];
+    private ModelPrice[] models = [];
+    private decimal fx => account is { UsdToCnyRate: > 0 } ? account.UsdToCnyRate : 7.2m;
+    private int generation;
+
+    protected override Task OnInitializedAsync() => Refresh();
+
+    private async Task Load()
+    {
+        var json = PortalJson.Default;
+        var me = await Api.Get("auth/me", json.Account);
+        Api.UserId = me.Id;
+        var k = Api.Get("auth/api-keys", json.KeyList);
+        var s = Api.Get("subscriptions", json.Offers);
+        var m = Api.Get("models", json.Catalog);
+        await Task.WhenAll(k, s, m);
+        if (k.Result.Items is null || s.Result is not { Subscriptions: not null, Plans: not null, AvailableGroups: not null }
+            || m.Result.Data is null) throw new InvalidDataException();
+        account = me;
+        keys = k.Result.Items;
+        offers = s.Result;
+        models = m.Result.Data;
+        generation++;
+    }
+
+    private async Task Refresh()
+    {
+        if (busy) return;
+        busy = true;
+        notice = error = null;
+        try { await Load(); }
+        catch (Exception ex) { error = "加载失败。" + ErrorText(ex); }
+        finally { busy = false; }
+    }
+
+    private Task Logout() => Submit(new(HttpMethod.Post, "auth/logout", null, "已退出登录"));
+
+    private async Task<bool> Submit(PortalAction action)
+    {
+        if (busy) return false;
+        busy = true;
+        notice = error = null;
+        StateHasChanged();
+        try
+        {
+            await Api.Write(action.Method, action.Path, action.Body);
+            if (action.Path == "auth/logout")
+            {
+                account = null;
+                Nav.NavigateTo("/portal", forceLoad: true, replace: true);
+                return true;
+            }
+            notice = action.Success;
+            try { await Load(); }
+            catch (Exception ex) { error = "操作已完成，刷新失败，请重新加载。" + ErrorText(ex); }
+            return true;
+        }
+        catch (Exception ex) { error = ErrorText(ex); return false; }
+        finally { busy = false; StateHasChanged(); }
+    }
+}

@@ -1,0 +1,112 @@
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@using System.Net.Http.Json
+
+<form class="key-form" @onsubmit="Create" @onsubmit:preventDefault>
+    <div><label for="name">密钥名称</label>
+        <Input Id="name" @bind-Value="name" BindOnInput="true" MaxLength="128" required Placeholder="例如 开发环境" /></div>
+    <div><label for="allowed">允许模型</label>
+        <Input Id="allowed" @bind-Value="allowed" BindOnInput="true" Placeholder="* 表示全部，多个模型用逗号分隔" /></div>
+    <div><label for="group_list">计费分组</label>
+        <Select TItemValue="int?" TItem="Group" Id="group" @bind-Value="groupId" AllowClear="true" Placeholder="默认（账户余额）">
+            <SelectOptions>
+                @foreach (var g in Groups)
+                {
+                    <SelectOption TItemValue="int?" TItem="Group" Value="@g.Id"
+                        Label="@($"{g.Name} · {(g.SubscriptionType == "subscription" ? "订阅" : "按量")} · {g.RateMultiplier}×")" />
+                }
+            </SelectOptions>
+        </Select>
+    </div>
+    <Button Type="ButtonType.Primary" HtmlType="submit" Loading="@Busy">生成 Key</Button>
+</form>
+@if (feedback is not null) { <p role="status">@feedback</p> }
+@if (Items.Length == 0)
+{
+    <Empty Description="@("尚未生成 API Key")" />
+}
+else
+{
+    <Table RowKey="item => item.Id" DataSource="@Items" ScrollX="max-content" Size="TableSize.Small" PageSize="10" HidePagination="@(Items.Length <= 10)">
+        <ChildContent Context="k">
+            <ActionColumn Title="名称">@k.Name</ActionColumn>
+            <ActionColumn Title="密钥"><code>@(k.KeyValue.Length > 10 ? k.KeyValue[..5] + "••••" + k.KeyValue[^4..] : "••••")</code></ActionColumn>
+            <ActionColumn Title="分组">@(k.GroupName ?? "默认")</ActionColumn>
+            <ActionColumn Title="允许模型">@k.AllowedModels</ActionColumn>
+            <ActionColumn Title="已用 / 额度">@(k.QuotaLimitCny > 0 ? $"{Money(k.QuotaUsedCny)} / {Money(k.QuotaLimitCny)}" : "不限")</ActionColumn>
+            <ActionColumn Title="并发">@k.InFlight / @(k.MaxConcurrency > 0 ? k.MaxConcurrency.ToString() : "不限")</ActionColumn>
+            <ActionColumn Title="状态"><Tag Color="@(k.Enabled ? "green" : "default")">@(k.Enabled ? "启用" : "停用")</Tag></ActionColumn>
+            <ActionColumn Title="操作">
+                <div class="actions">
+                    <Button Size="ButtonSize.Small" OnClick="() => Copy(k.KeyValue)">复制</Button>
+                    <Button Size="ButtonSize.Small" Disabled="@Busy" OnClick="() => Toggle(k)">@(k.Enabled ? "停用" : "启用")</Button>
+                    <Button Size="ButtonSize.Small" Disabled="@Busy" Danger="true" OnClick="() => deleting = k">删除</Button>
+                </div>
+            </ActionColumn>
+        </ChildContent>
+    </Table>
+}
+@if (deleting is not null)
+{
+    <Modal Visible="true" Title="删除 API Key" Centered="true" MaskClosable="false" OkText="@("删除")" CancelText="@("取消")"
+           OnCancel="() => deleting = null" OnOk="Delete" ConfirmLoading="@Busy">
+        <p>确定删除「@deleting.Name」？使用该密钥的应用将无法访问网关。</p>
+    </Modal>
+}
+<h2>客户端接入示例</h2>
+@foreach (var example in Examples)
+{
+    <pre class="snippet">@example</pre>
+    <Button Size="ButtonSize.Small" OnClick="() => Copy(example)">复制示例</Button>
+}
+
+@code {
+    [Parameter] public ApiKey[] Items { get; set; } = [];
+    [Parameter] public Group[] Groups { get; set; } = [];
+    [Parameter] public bool Busy { get; set; }
+    [Parameter, EditorRequired] public Func<PortalAction, Task<bool>> Submit { get; set; } = default!;
+    private string name = "", allowed = "*";
+    private string? feedback;
+    private int? groupId;
+    private ApiKey? deleting;
+    private string[] Examples = [];
+
+    protected override void OnInitialized()
+    {
+        var origin = new Uri(Nav.BaseUri).GetLeftPart(UriPartial.Authority);
+        Examples = [
+            "curl " + origin + "/v1/chat/completions -H \"Authorization: Bearer <你的API Key>\" -H \"Content-Type: application/json\" -d '{\"model\":\"<模型名>\",\"messages\":[{\"role\":\"user\",\"content\":\"你好\"}]}'",
+            $"export ANTHROPIC_BASE_URL={origin}\nexport ANTHROPIC_AUTH_TOKEN=<你的API Key>"
+        ];
+    }
+
+    private async Task Copy(string value)
+    {
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", value); feedback = "已复制"; }
+        catch (JSException) { feedback = "复制失败，请检查浏览器剪贴板权限"; }
+    }
+
+    private async Task Create()
+    {
+        if (string.IsNullOrWhiteSpace(name)) { feedback = "请输入名称"; return; }
+        feedback = null;
+        var body = JsonContent.Create(new NewKey(name.Trim(), allowed, groupId), PortalJson.Default.NewKey);
+        if (await Submit(new(HttpMethod.Post, "auth/api-keys", body, "已生成 API Key")))
+        {
+            name = "";
+            allowed = "*";
+            groupId = null;
+        }
+    }
+
+    private Task Toggle(ApiKey key) => Submit(new(HttpMethod.Put, $"auth/api-keys/{key.Id}",
+        JsonContent.Create(new KeyState(!key.Enabled), PortalJson.Default.KeyState), "状态已更新"));
+
+    private async Task Delete()
+    {
+        if (Busy || deleting is null) return;
+        var key = deleting;
+        deleting = null;
+        await Submit(new(HttpMethod.Delete, $"auth/api-keys/{key.Id}", null, "密钥已删除"));
+    }
+}

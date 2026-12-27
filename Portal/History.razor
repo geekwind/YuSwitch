@@ -1,0 +1,122 @@
+@implements IDisposable
+@inject ClientApi Api
+@if (loading)
+{
+    <Spin />
+}
+else if (error is not null)
+{
+    <Alert Type="AlertType.Error" ShowIcon="true">
+        <MessageTemplate>加载失败。@error <Button OnClick="Load">重试</Button></MessageTemplate>
+    </Alert>
+}
+else
+{
+    @if (Credits)
+    {
+        @if (entries.Length == 0)
+        {
+            <Empty Description="@("暂无流水")" />
+        }
+        else
+        {
+            <Table RowKey="item => item.Id" DataSource="@entries" Size="TableSize.Small" ScrollX="max-content" HidePagination="true">
+                <ChildContent Context="e">
+                    <ActionColumn Title="时间">@Date(e.CreatedAt)</ActionColumn>
+                    <ActionColumn Title="类型"><Tag>@e.Kind</Tag></ActionColumn>
+                    <ActionColumn Title="变动">
+                        <Tag Color="@(e.AmountCny < 0 ? "red" : "green")">@(e.AmountCny > 0 ? "+" : "")@Money(e.AmountCny)</Tag>
+                    </ActionColumn>
+                    <ActionColumn Title="参考">@e.Reference</ActionColumn>
+                    <ActionColumn Title="备注">@e.Note</ActionColumn>
+                </ChildContent>
+            </Table>
+        }
+    }
+    else
+    {
+        @if (logs.Length == 0)
+        {
+            <Empty Description="@("暂无调用记录")" />
+        }
+        else
+        {
+            <Table RowKey="item => item.Id" DataSource="@logs" Size="TableSize.Small" ScrollX="max-content" HidePagination="true">
+                <ChildContent Context="l">
+                    <ActionColumn Title="时间">@Date(l.Timestamp)</ActionColumn>
+                    <ActionColumn Title="模型">@l.Model @if (l.LongContextApplied) { <Tag>长文本</Tag> }</ActionColumn>
+                    <ActionColumn Title="输入 / 输出">@l.PromptTokens / @l.CompletionTokens</ActionColumn>
+                    <ActionColumn Title="推理 / 缓存读 / 缓存写">@l.ReasoningTokens / @l.CacheReadTokens / @l.CacheCreationTokens</ActionColumn>
+                    <ActionColumn Title="计费方式">@l.RateMultiplier× · @(l.BillingType == "subscription" ? "订阅" : "余额") @l.GroupName</ActionColumn>
+                    <ActionColumn Title="状态"><Tag Color="@(l.Success ? "green" : "red")">@(string.IsNullOrEmpty(l.StatusCode) ? l.Success ? "成功" : "失败" : l.StatusCode)</Tag></ActionColumn>
+                    <ActionColumn Title="费用">@Money(l.CostCny)<br />@Money(l.CostCny / Fx, "$")</ActionColumn>
+                    <ActionColumn Title="计费状态">@l.BillingStatus</ActionColumn>
+                </ChildContent>
+            </Table>
+        }
+    }
+    @if (total > Size)
+    {
+        <small>共 @total 条</small>
+        <Pagination Current="@(page)" PageSize="@Size" Total="@total" Responsive="true" ShowLessItems="true"
+                    ShowSizeChanger="false" OnChange="ChangePage" />
+    }
+}
+
+@code {
+    [Parameter] public bool Credits { get; set; }
+    [Parameter] public decimal Fx { get; set; }
+    private const int Size = 10;
+    private int page = 1, total;
+    private Usage[] logs = [];
+    private Credit[] entries = [];
+    private string? error;
+    private bool loading;
+    private readonly CancellationTokenSource lifetime = new();
+
+    protected override Task OnInitializedAsync() => Load();
+
+    private Task ChangePage(PaginationEventArgs args)
+    {
+        if (loading || page == args.Page) return Task.CompletedTask;
+        page = args.Page;
+        return Load();
+    }
+
+    private async Task Load()
+    {
+        loading = true;
+        error = null;
+        try
+        {
+            while (!lifetime.IsCancellationRequested)
+            {
+                var query = $"?limit={Size}&offset={(page - 1) * Size}";
+                if (Credits)
+                {
+                    var result = await Api.Get("auth/credits" + query, PortalJson.Default.Ledger, lifetime.Token);
+                    total = result.Total;
+                    entries = result.Entries ?? throw new InvalidDataException();
+                }
+                else
+                {
+                    var result = await Api.Get("usage-logs" + query, PortalJson.Default.Logs, lifetime.Token);
+                    total = result.Total;
+                    logs = result.Items ?? throw new InvalidDataException();
+                }
+                var last = Math.Max(1, (total + Size - 1) / Size);
+                if (page <= last) break;
+                page = last;
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { error = ErrorText(ex); }
+        finally { loading = false; }
+    }
+
+    public void Dispose()
+    {
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

@@ -28,7 +28,7 @@ publish-*/
 .vscode/
 *.pdb
 *.user
-Frontend/
 Tests/
 .cachetest/
 .dotnet/
+**/node_modules/

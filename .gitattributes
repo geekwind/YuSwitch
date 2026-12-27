@@ -1,5 +1,0 @@
-# Preserve esbuild outputs byte-for-byte across platforms. Vendor CSS template
-# literals and third-party license comments retain their original spacing.
-wwwroot/js/public.css -text linguist-generated=true
-wwwroot/js/public.js -text linguist-generated=true whitespace=-blank-at-eol
-wwwroot/js/public.js.LEGAL.txt -text linguist-generated=true whitespace=-space-before-tab

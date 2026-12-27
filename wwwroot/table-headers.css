@@ -1,4 +1,4 @@
-/* The Blazor console and the React portal share the same Ant Design header. */
+/* The console and the self-service portal share the same Ant Design header. */
 :root {
     --eg-table-head-bg: #dce8fa;
     --eg-table-head-text: #172e52;

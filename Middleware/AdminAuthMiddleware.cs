@@ -1,4 +1,6 @@
 using System.Net;
+using Microsoft.AspNetCore.Http.HttpResults;
+using YuSwitch.Components.Public;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -77,7 +79,7 @@ public class AdminAuthMiddleware
             var users = ResolveUserService(ctx);
             var sessTok = ctx.Request.Cookies[SessionCookieName] ?? ctx.Request.Headers[SessionHeaderName].FirstOrDefault();
             if (users is not null && !string.IsNullOrWhiteSpace(sessTok))
-                await users.RevokeAsync(sessTok, ctx.RequestAborted);
+                await users.RevokeAsync(sessTok, ctx.RequestAborted, adminSession: true);
             ctx.Response.Cookies.Delete(CookieName, new CookieOptions { Path = "/" });
             ctx.Response.Cookies.Delete(SessionCookieName, new CookieOptions { Path = "/" });
             if (HttpMethods.IsPost(ctx.Request.Method))
@@ -110,7 +112,7 @@ public class AdminAuthMiddleware
             ?? ctx.Request.Cookies[SessionCookieName];
         if (userSvc is not null && !string.IsNullOrWhiteSpace(sessionTok))
         {
-            var adminUser = await userSvc.ResolveAsync(sessionTok, ctx.RequestAborted);
+            var adminUser = await userSvc.ResolveAsync(sessionTok, ctx.RequestAborted, adminSession: true);
             if (adminUser is { Enabled: true, Status: "active", IsAdmin: true })
             {
                 ctx.Items["AdminUser"] = adminUser;
@@ -254,7 +256,7 @@ public class AdminAuthMiddleware
             }
 
             var ip = ctx.Connection.RemoteIpAddress?.ToString();
-            var loginRes = await userSvc.LoginAsync(account, password, ip, ctx.RequestAborted);
+            var loginRes = await userSvc.LoginAsync(account, password, ip, ctx.RequestAborted, adminSession: true);
             if (loginRes is null)
             {
                 if (ctx.Request.HasFormContentType)
@@ -266,7 +268,7 @@ public class AdminAuthMiddleware
             var (adminUser, sessToken) = loginRes.Value;
             if (!adminUser.IsAdmin || adminUser.Status != "active")
             {
-                await userSvc.RevokeAsync(sessToken, ctx.RequestAborted);
+                await userSvc.RevokeAsync(sessToken, ctx.RequestAborted, adminSession: true);
                 var msg = adminUser.IsAdmin ? "该管理员账号当前非 active 状态。" : "该账号为普通用户，不具备管理权限（请前往 /portal 登录）。";
                 if (ctx.Request.HasFormContentType)
                     await ServeAdminLoginPage(ctx, 403, msg);
@@ -336,64 +338,18 @@ public class AdminAuthMiddleware
         var hasAdminUser = userSvc is not null && await userSvc.HasActiveAdminAsync(ctx.RequestAborted);
         var tokenConfigured = !string.IsNullOrEmpty(_settings.AdminToken);
 
-        ctx.Response.StatusCode = status;
-        ctx.Response.ContentType = "text/html; charset=utf-8";
-        var appName = WebUtility.HtmlEncode(_settings.AppName);
-        var errBlock = string.IsNullOrEmpty(error)
-            ? ""
-            : $"<div class=\"err\">{WebUtility.HtmlEncode(error)}</div>";
-
-        var accountForm = hasAdminUser
-            ? "<form method=\"post\" action=\"/admin/login\" id=\"accForm\">" +
-              "<label for=\"acc\">管理员账号（用户名 / 邮箱）</label>" +
-              "<input id=\"acc\" name=\"account\" type=\"text\" placeholder=\"admin 或 admin@yuswitch.local\" autocomplete=\"username\" autofocus required />" +
-              "<label for=\"pwd\">登录密码</label>" +
-              "<input id=\"pwd\" name=\"password\" type=\"password\" placeholder=\"输入密码\" autocomplete=\"current-password\" required />" +
-              "<button type=\"submit\">账号密码登录</button>" +
-              "</form>"
-            : "";
-
-        var tokenForm = tokenConfigured
-            ? (hasAdminUser
-                ? "<details class=\"alt\"><summary>使用管理令牌 (Admin Token) 登录</summary>" +
-                  "<form method=\"post\" action=\"/admin/login\" style=\"margin-top:12px\">" +
-                  "<label for=\"tok\">管理员令牌 (Admin Token)</label>" +
-                  "<input id=\"tok\" name=\"token\" type=\"password\" placeholder=\"输入管理令牌\" required />" +
-                  "<button type=\"submit\" class=\"btn-sec\">令牌登录</button>" +
-                  "</form></details>"
-                : "<form method=\"post\" action=\"/admin/login\">" +
-                  "<label for=\"tok\">管理员令牌 (Admin Token)</label>" +
-                  "<input id=\"tok\" name=\"token\" type=\"password\" placeholder=\"输入管理令牌\" autofocus required />" +
-                  "<button type=\"submit\">登录管理后台</button>" +
-                  "</form>")
-            : "";
-
-        var formOrNotice = (!hasAdminUser && !tokenConfigured)
-            ? "<div class=\"err\">尚未配置管理员账号或管理令牌，请先在本机访问控制台。</div>"
-            : accountForm + tokenForm;
-
         ctx.Response.Headers.CacheControl = "no-store";
-        await ctx.Response.WriteAsync($$"""
-            <!doctype html>
-            <html lang="zh-CN">
-            <head>
-                <meta charset="utf-8">
-                <meta name="viewport" content="width=device-width,initial-scale=1">
-                <title>{{appName}} · 管理员登录</title>
-                <link rel="stylesheet" href="/js/public.css">
-                <script defer src="/js/public.js"></script>
-            </head>
-            <body>
-                <main id="public-root" data-page="admin" data-name="{{appName}}">
-                    <section class="fallback">
-                        <h1>{{appName}} · 管理员登录</h1>
-                        {{errBlock}}{{formOrNotice}}
-                        <a href="/portal">前往用户自助门户</a>
-                    </section>
-                </main>
-            </body>
-            </html>
-            """);
+        var tokenMode = ctx.Request.Query["mode"] == "token" ||
+            (ctx.Request.HasFormContentType && ctx.Request.Form.ContainsKey("token"));
+        await new RazorComponentResult<LoginPage>(new
+        {
+            Admin = true,
+            Brand = _settings.AppName,
+            AccountEnabled = hasAdminUser,
+            TokenEnabled = tokenConfigured,
+            Alternate = tokenConfigured && (!hasAdminUser || tokenMode),
+            Error = error
+        }) { StatusCode = status }.ExecuteAsync(ctx);
     }
 
     private static async Task Reject(HttpContext ctx, int status, string path, string message)

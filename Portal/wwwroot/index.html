@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>用户门户 · YuSwitch</title>
+    <base href="/portal/" />
+    <script>try { document.documentElement.dataset.theme = localStorage.getItem('eg-theme') === 'dark' ? 'dark' : 'light' } catch {}</script>
+    <link rel="preload" id="webassembly" />
+    <link rel="stylesheet" href="/_content/AntDesign/css/ant-design-blazor.css" />
+    <link rel="stylesheet" href="/app.css?v=10" />
+    <link rel="stylesheet" href="/public.css?v=2" />
+    <link rel="stylesheet" href="/table-headers.css?v=1" />
+    <script>addEventListener("pageshow", event => { if (event.persisted) location.reload() })</script>
+    <script type="importmap"></script>
+</head>
+<body>
+    <main id="app"><div class="auth-wrap" role="status">正在加载用户门户…</div></main>
+    <div id="blazor-error-ui" style="display:none">加载失败，请<a href="/portal">重新加载</a>。</div>
+    <script src="/_content/AntDesign/js/ant-design-blazor.js"></script>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
+</body>
+</html>

@@ -181,6 +181,113 @@ def scan(b, root, name, mobile=False, theme="light"):
     ctx.close()
 
 
+def check_isolation(browser):
+    """Model remote browsers behind the trusted loopback reverse proxy."""
+    headers = {"X-Forwarded-For": "203.0.113.18"}
+    admin = browser.new_context(extra_http_headers=headers)
+    client = browser.new_context(extra_http_headers=headers)
+    other = browser.new_context(extra_http_headers=headers)
+    try:
+        manage = admin.request
+        api = client.request
+        assert api.get(base + "/users").status == 401
+        assert api.post(base + "/portal/login", form={}).status == 400
+        assert (
+            api.post(
+                base + "/admin/login",
+                headers={"Origin": "https://example.invalid"},
+                form={},
+            ).status
+            == 403
+        )
+        assert "no-store" in api.get(base + "/portal").headers["cache-control"]
+        assert "_blazor" not in api.get(base + "/portal").text()
+        assert "blazor.web.js" not in api.get(base + "/admin/login").text()
+        for name in ["js/public.js", "js/public.css"]:
+            assert api.get(base + "/" + name).status != 200
+
+        def register(ctx):
+            body = {
+                "email": uuid.uuid4().hex + "@example.com",
+                "password": uuid.uuid4().hex,
+            }
+            assert ctx.request.post(base + "/client/auth/register", data=body).ok
+            assert ctx.request.post(base + "/client/auth/login", data=body).ok
+            return body
+
+        member = register(client)
+        register(other)
+        assert api.post(base + "/admin/login", data=member).status == 403
+        for endpoint in [
+            "/admin/users",
+            "/admin/export",
+            "/_blazor/negotiate",
+            "/users",
+        ]:
+            assert api.get(base + endpoint).status == 401
+        assert api.post(base + "/_blazor/negotiate?negotiateVersion=1").status == 401
+        assert not any(c["name"].startswith("eg_admin") for c in client.cookies())
+        assert "blazor.webassembly" in api.get(base + "/portal").text()
+        owner = api.get(base + "/client/auth/me").json()["id"]
+        key = api.post(
+            base + "/client/auth/api-keys", data={"name": "isolated-key"}
+        ).json()
+        path = base + "/client/auth/api-keys/" + str(key["id"])
+        assert other.request.put(path, data={"enabled": False}).status == 404
+        assert other.request.delete(path).status == 404
+        assert other.request.get(base + "/client/auth/api-keys").json()["items"] == []
+        stale = {"X-Portal-User": str(owner)}
+        assert (
+            other.request.post(
+                base + "/client/auth/api-keys", headers=stale, data={}
+            ).status
+            == 401
+        )
+        assert (
+            other.request.post(base + "/client/auth/logout", headers=stale).status
+            == 401
+        )
+        assert other.request.get(base + "/client/auth/me").ok
+        assert api.get(base + "/client/auth/api-keys").json()["items"][0]["enabled"]
+        assert api.delete(path).ok
+        assert manage.post(
+            base + "/admin/login", data={"account": "admin", "password": password}
+        ).ok
+        assert manage.get(base + "/admin/users").ok
+        assert manage.get(base + "/client/auth/me").status == 401
+        assert "blazor.webassembly" not in manage.get(base + "/portal").text()
+        assert manage.post(base + "/admin/logout").ok
+        assert manage.get(base + "/admin/users").status == 401
+        assert api.get(base + "/client/auth/me").ok
+        # Configure the fallback token only on this run's local, disposable server.
+        local = browser.new_context()
+        token = uuid.uuid4().hex
+        try:
+            assert local.request.put(
+                base + "/admin/settings", data={"admin_token": token}
+            ).ok
+            page = admin.new_page()
+            page.goto(base + "/admin/login")
+            page.get_by_role("link", name="管理令牌").click()
+            expect(page.locator("#tok")).to_have_js_property("type", "password")
+            page.locator("#tok").fill(token)
+            page.locator("form button[type=submit]").click()
+            expect(page.locator(".nav-scrollable")).to_be_visible()
+            assert manage.get(base + "/admin/users").ok
+            assert manage.get(base + "/client/auth/me").status == 401
+            page.close()
+            assert manage.post(base + "/admin/logout").ok
+            assert manage.get(base + "/admin/users").status == 401
+        finally:
+            local.request.put(base + "/admin/settings", data={"admin_token": ""})
+            local.close()
+        print("PASS remote session and ownership isolation", flush=True)
+    finally:
+        admin.close()
+        client.close()
+        other.close()
+
+
 def check_navigation(browser, root):
     name = "navigation"
     out = root / name
@@ -217,8 +324,8 @@ def check_navigation(browser, root):
                 for asset in [
                     "_content/AntDesign/css/ant-design-blazor.css",
                     "_content/AntDesign/js/ant-design-blazor.js",
-                    "js/public.js",
-                    "js/public.css",
+                    "public.css",
+                    "table-headers.css",
                     "js/eg.js",
                     "_framework/blazor.web.js",
                     "YuSwitch.styles.css",
@@ -652,7 +759,7 @@ def workflows(b, out, server):
                 expect(p.locator(".ant-popover:visible")).to_have_count(0)
 
     def check_confirmation(expected):
-        text = modal().locator(".ant-modal-confirm-content")
+        text = modal().locator(".ant-modal-body")
         expect(text).to_contain_text(expected)
         # Confirm that no notification is painted over any part of the text.
         assert text.evaluate("""element => {
@@ -677,17 +784,17 @@ def workflows(b, out, server):
         expect(p.locator("#acc")).to_be_visible()
         assert not any(c["name"] == "eg_admin_session" for c in ctx.cookies())
         goto("portal")
-        tab("注册账号")
+        p.get_by_role("link", name="注册账号").click()
         fill("#account", "portal@example.com")
         fill("#password", "local-qa-password")
         click("注册并登录")
-        expect(p.locator(".metrics")).to_be_visible()
+        expect(p.locator(".metrics")).to_be_visible(timeout=15000)
         shot("portal-registered")
         click("退出登录")
         fill("#account", "billing@example.com")
         fill("#password", "dummy-test-123")
         click("登录")
-        expect(p.locator(".metrics")).to_be_visible()
+        expect(p.locator(".metrics")).to_be_visible(timeout=15000)
         fill("#name", "用户密钥")
         click("生成 Key")
         expect(row("用户密钥")).to_be_visible()
@@ -726,7 +833,7 @@ def workflows(b, out, server):
             tab(n)
             shot("portal-panel" + str(i))
         p.reload()
-        expect(p.locator(".metrics")).to_be_visible()
+        expect(p.locator(".metrics")).to_be_visible(timeout=15000)
         click("退出登录")
         expect(p.locator("#account")).to_be_visible()
 
@@ -791,7 +898,7 @@ def portal_views(b, root, name, mobile, dark):
     p.locator("#account").fill("billing@example.com")
     p.locator("#password").fill("dummy-test-123")
     p.locator("button[type=submit]").click()
-    expect(p.locator(".metrics")).to_be_visible()
+    expect(p.locator(".metrics")).to_be_visible(timeout=15000)
     for i, label in enumerate(
         ["我的 API Keys", "订阅套餐", "模型与单价", "调用记录", "余额流水"]
     ):
@@ -978,7 +1085,7 @@ def history_checks(b, root, server):
         p.locator("#account").fill(email)
         p.locator("#password").fill(pwd)
         p.locator("#password").press("Enter")
-        expect(p.locator(".metrics")).to_be_visible()
+        expect(p.locator(".metrics")).to_be_visible(timeout=15000)
 
     def tab(label):
         t = p.get_by_role("tab", name=label)
@@ -993,7 +1100,7 @@ def history_checks(b, root, server):
     expect(retry).to_be_visible()
     capture(p, out, "retry")
     retry.press("Enter")
-    panel = p.locator(".ant-tabs-tabpane-active")
+    panel = p.locator(".portal-panel")
     for label, total, name in [
         ("调用记录", logs, "usage"),
         ("余额流水", credits, "credits"),
@@ -1211,6 +1318,7 @@ def main():
                     portal_views(b, root, name, mobile, name == "dark")
                 history_checks(b, root, server)
                 adjustment_checks(b, root)
+                check_isolation(b)
             finally:
                 server.shutdown()
 

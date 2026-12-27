@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -20,6 +21,14 @@ namespace YuSwitch.Tests;
 
 public class BillingAndAdminTests
 {
+    private static WebApplication LoginRenderer()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddRazorComponents();
+        builder.Services.AddAntDesign();
+        return builder.Build();
+    }
+
     [Fact]
     public void CalculateCost_DoesNotDoubleChargeOpenAiCachedOrReasoningTokens()
     {
@@ -331,6 +340,34 @@ public class BillingAndAdminTests
     }
 
     [Fact]
+    public async Task PortalSession_CannotBecomeAnAdminTicketAndSuspensionBlocksCurrentAndNewSessions()
+    {
+        await using var dbf = new BillingSqliteTestFactory();
+        await using var db = await dbf.CreateDbContextAsync();
+        await db.Database.EnsureCreatedAsync();
+        var users = new UserService(dbf);
+        var ct = CancellationToken.None;
+        const string password = "PortalTestOnly123!";
+        var member = await users.CreateUserAsync("session@example.com", "session", password, 0);
+        var ticket = (await users.LoginAsync(member.Email, password, null, ct))!.Value.Token;
+        Assert.NotNull(await users.ResolveAsync(ticket, ct));
+
+        var account = await db.Users.SingleAsync(u => u.Id == member.Id);
+        account.Role = "admin";
+        await db.SaveChangesAsync();
+        Assert.Null(await users.ResolveAsync(ticket, ct, adminSession: true));
+        var admin = (await users.LoginAsync(member.Email, password, null, ct, adminSession: true))!.Value.Token;
+        Assert.Null(await users.ResolveAsync(admin, ct));
+
+        account.Status = "suspended";
+        await db.SaveChangesAsync();
+        Assert.Null(await users.ResolveAsync(ticket, ct));
+        Assert.Null(await users.ResolveAsync(admin, ct, adminSession: true));
+        Assert.Null(await users.LoginAsync(member.Email, password, null, ct));
+        Assert.Null(await users.LoginAsync(member.Email, password, null, ct, adminSession: true));
+    }
+
+    [Fact]
     public async Task AdminAuthMiddleware_ServesLoginOnRemoteAndExemptsPortal()
     {
         await using var dbf = new BillingSqliteTestFactory();
@@ -351,9 +388,12 @@ public class BillingAndAdminTests
         }, settings);
 
         // Remote unauthenticated GET / → 401 login page
+        await using var renderer = LoginRenderer();
+        await using var scope = renderer.Services.CreateAsyncScope();
         var remoteHome = new DefaultHttpContext
         {
-            Request = { Method = "GET", Path = "/" },
+            RequestServices = scope.ServiceProvider,
+            Request = { Method = "GET", Scheme = "https", Host = new HostString("localhost"), Path = "/" },
             Connection = { RemoteIpAddress = IPAddress.Parse("203.0.113.10") },
             Response = { Body = new MemoryStream() },
         };
@@ -590,9 +630,12 @@ public class BillingAndAdminTests
         }, settings, users);
 
         // 3. Remote unauthenticated GET / -> 401 with account + password form
+        await using var renderer = LoginRenderer();
+        await using var scope = renderer.Services.CreateAsyncScope();
         var unauthCtx = new DefaultHttpContext
         {
-            Request = { Method = "GET", Path = "/" },
+            RequestServices = scope.ServiceProvider,
+            Request = { Method = "GET", Scheme = "https", Host = new HostString("localhost"), Path = "/" },
             Connection = { RemoteIpAddress = IPAddress.Parse("203.0.113.10") },
             Response = { Body = new MemoryStream() },
         };
@@ -656,8 +699,31 @@ public class BillingAndAdminTests
         var prefix = AdminAuthMiddleware.SessionCookieName + "=";
         var start = cookieHeader.IndexOf(prefix, StringComparison.Ordinal) + prefix.Length;
         var end = cookieHeader.IndexOf(';', start);
-        var sessionToken = end > start ? cookieHeader[start..end] : cookieHeader[start..];
+        var sessionToken = Uri.UnescapeDataString(end > start ? cookieHeader[start..end] : cookieHeader[start..]);
         Assert.False(string.IsNullOrWhiteSpace(sessionToken));
+
+        // The admin ticket must not be a valid client credential or vice versa,
+        // even if the same account signed in to both surfaces.
+        Assert.Null(await users.ResolveAsync(sessionToken, CancellationToken.None));
+        Assert.NotNull(await users.ResolveAsync(sessionToken, CancellationToken.None, adminSession: true));
+        var portal = (await users.LoginAsync("admin", "AdminPass!2026", null, CancellationToken.None))!.Value;
+        Assert.Null(await users.ResolveAsync(portal.Token, CancellationToken.None, adminSession: true));
+        foreach (var path in new[] { "/admin/users", "/_blazor/negotiate" })
+        {
+            var clientOnly = new DefaultHttpContext
+            {
+                Request =
+                {
+                    Method = "GET", Path = path,
+                    Headers = { Cookie = $"ys_session={portal.Token}", [AdminAuthMiddleware.SessionHeaderName] = portal.Token },
+                },
+                Connection = { RemoteIpAddress = IPAddress.Parse("203.0.113.10") },
+                Response = { Body = new MemoryStream() },
+            };
+            await mw.InvokeAsync(clientOnly);
+            Assert.False(nextCalled);
+            Assert.Equal(401, clientOnly.Response.StatusCode);
+        }
 
         // 7. Authenticated request passes through
         nextCalled = false;
@@ -689,7 +755,8 @@ public class BillingAndAdminTests
         };
         await mw.InvokeAsync(logoutCtx);
         Assert.Equal(302, logoutCtx.Response.StatusCode);
-        Assert.Null(await users.ResolveAsync(sessionToken, CancellationToken.None));
+        Assert.Null(await users.ResolveAsync(sessionToken, CancellationToken.None, adminSession: true));
+        Assert.NotNull(await users.ResolveAsync(portal.Token, CancellationToken.None));
 
         nextCalled = false;
         var postLogoutCtx = new DefaultHttpContext

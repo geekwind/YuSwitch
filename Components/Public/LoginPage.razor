@@ -1,0 +1,73 @@
+@using AntDesign
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@Brand · @Title</title>
+    <script>try { document.documentElement.dataset.theme = localStorage.getItem('eg-theme') === 'dark' ? 'dark' : 'light' } catch {}</script>
+    <link rel="stylesheet" href="/_content/AntDesign/css/ant-design-blazor.css" />
+    <link rel="stylesheet" href="/app.css?v=10" />
+    <link rel="stylesheet" href="/public.css?v=2" />
+</head>
+<body>
+    <main class="auth-wrap">
+        <Card Class="auth-card">
+            <div class="brand"><span class="monogram">禹</span>@Brand</div>
+            <h1>@Title</h1>
+            @if (!Admin || (AccountEnabled && TokenEnabled))
+            {
+                <nav class="auth-modes" aria-label="登录方式">
+                    <a href="@(Admin ? "/admin/login" : "/portal")" class="ant-btn @(Alternate ? "" : "ant-btn-primary")">@(Admin ? "账号密码" : "登录")</a>
+                    <a href="@(Admin ? "/admin/login?mode=token" : "/portal/register")" class="ant-btn @(Alternate ? "ant-btn-primary" : "")">@(Admin ? "管理令牌" : "注册账号")</a>
+                </nav>
+            }
+            @if (!string.IsNullOrEmpty(Error))
+            {
+                <Alert Type="AlertType.Error" Message="@Error" ShowIcon="true" />
+            }
+            @if (Admin && !AccountEnabled && !TokenEnabled)
+            {
+                <Alert Type="AlertType.Warning" Message="请先在本机配置管理员账号或令牌。" />
+            }
+            else
+            {
+                <form method="post" action="@(Admin ? "/admin/login" : Signup ? "/portal/register" : "/portal/login")">
+                    @if (!Admin) { <AntiforgeryToken /> }
+                    @if (Admin && Alternate)
+                    {
+                        <label for="tok">管理员令牌</label>
+                        <Input TValue="string" Id="tok" name="token" Type="InputType.Password" Placeholder="输入管理令牌" AutoComplete="false" required />
+                    }
+                    else
+                    {
+                        <label for="@AccountId">@(Admin ? "管理员账号" : Signup ? "邮箱" : "登录账号")</label>
+                        <Input TValue="string" Id="@AccountId" name="account" Type="@(Signup ? InputType.Email : InputType.Text)" required
+                               AutoComplete="true" Placeholder="@(Admin ? "用户名或邮箱" : Signup ? "user@example.com" : "邮箱、用户名或手机号")" />
+                        <label for="@PasswordId">登录密码</label>
+                        <Input TValue="string" Id="@PasswordId" name="password" Type="InputType.Password" Placeholder="输入密码" required
+                               AutoComplete="@(!Signup)" minlength="@(Admin ? 1 : UserService.MinPasswordLength)" />
+                    }
+                    <Button Block="true" Type="ButtonType.Primary" HtmlType="submit">@(Admin ? (Alternate ? "令牌登录" : "账号密码登录") : Signup ? "注册并登录" : "登录")</Button>
+                </form>
+            }
+            <div class="auth-footer">
+                <a href="@(Admin ? "/portal" : "/admin/login")">@(Admin ? "前往用户自助门户" : "管理员登录") ↗</a>
+            </div>
+        </Card>
+    </main>
+</body>
+</html>
+
+@code {
+    [Parameter] public string Brand { get; set; } = "YuSwitch";
+    [Parameter] public bool Admin { get; set; }
+    [Parameter] public bool AccountEnabled { get; set; }
+    [Parameter] public bool TokenEnabled { get; set; }
+    [Parameter] public bool Alternate { get; set; }
+    [Parameter] public string? Error { get; set; }
+    private bool Signup => !Admin && Alternate;
+    private string Title => Admin ? "管理员登录" : "用户自助门户";
+    private string AccountId => Admin ? "acc" : "account";
+    private string PasswordId => Admin ? "pwd" : "password";
+}

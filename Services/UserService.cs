@@ -204,7 +204,7 @@ public sealed class UserService
         }
     }
 
-    public async Task<(UserEntity User, string Token)?> LoginAsync(string account, string password, string? ip, CancellationToken ct)
+    public async Task<(UserEntity User, string Token)?> LoginAsync(string account, string password, string? ip, CancellationToken ct, bool adminSession = false)
     {
         if (string.IsNullOrWhiteSpace(account) || string.IsNullOrEmpty(password)) return null;
         await using var db = await _dbf.CreateDbContextAsync(ct);
@@ -216,9 +216,9 @@ public sealed class UserService
                  || x.Username == trimmed
                  || (normPhone != null && x.Phone == normPhone),
             ct);
-        if (user is null || !user.Enabled || !VerifyPassword(password, user.PasswordHash)) return null;
+        if (user is null || !user.Enabled || user.Status != "active" || !VerifyPassword(password, user.PasswordHash)) return null;
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-        db.UserSessions.Add(new UserSessionEntity { UserId = user.Id, TokenHash = HashToken(token), ExpiresAt = DateTime.UtcNow.AddDays(30), IpAddress = ip });
+        db.UserSessions.Add(new UserSessionEntity { UserId = user.Id, TokenHash = SessionHash(token, adminSession), ExpiresAt = DateTime.UtcNow.AddDays(30), IpAddress = ip });
         await db.SaveChangesAsync(ct);
         return (user, token);
     }
@@ -390,24 +390,28 @@ public sealed class UserService
         return new string(buf);
     }
 
-    public async Task<UserEntity?> ResolveAsync(string? token, CancellationToken ct)
+    public async Task<UserEntity?> ResolveAsync(string? token, CancellationToken ct, bool adminSession = false)
     {
         if (string.IsNullOrWhiteSpace(token)) return null;
         await using var db = await _dbf.CreateDbContextAsync(ct);
         var now = DateTime.UtcNow;
-        var s = await db.UserSessions.Include(x => x.User).SingleOrDefaultAsync(x => x.TokenHash == HashToken(token) && x.RevokedAt == null && x.ExpiresAt > now, ct);
-        return s?.User is { Enabled: true } u ? u : null;
+        var s = await db.UserSessions.Include(x => x.User).SingleOrDefaultAsync(x => x.TokenHash == SessionHash(token, adminSession) && x.RevokedAt == null && x.ExpiresAt > now, ct);
+        return s?.User is { Enabled: true, Status: "active" } u ? u : null;
     }
 
-    public async Task RevokeAsync(string? token, CancellationToken ct)
+    public async Task RevokeAsync(string? token, CancellationToken ct, bool adminSession = false)
     {
         if (string.IsNullOrWhiteSpace(token)) return;
         await using var db = await _dbf.CreateDbContextAsync(ct);
-        var s = await db.UserSessions.SingleOrDefaultAsync(x => x.TokenHash == HashToken(token), ct);
+        var s = await db.UserSessions.SingleOrDefaultAsync(x => x.TokenHash == SessionHash(token, adminSession), ct);
         if (s is not null) { s.RevokedAt = DateTime.UtcNow; await db.SaveChangesAsync(ct); }
     }
 
     public static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+    // Keep client sessions compatible. Legacy sessions cannot authorize the admin surface.
+    private static string SessionHash(string token, bool adminSession) =>
+        adminSession ? "admin:" + HashToken(token) : HashToken(token);
+
     public static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     public static string HashPassword(string password)
     {

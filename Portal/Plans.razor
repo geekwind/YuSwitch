@@ -1,0 +1,55 @@
+@using System.Net.Http.Json
+@if (Data.Subscriptions.Length == 0)
+{
+    <Empty Description="@("暂无订阅")" />
+}
+else
+{
+    <Table RowKey="item => item.Id" DataSource="@Data.Subscriptions" ScrollX="max-content" Size="TableSize.Small" PageSize="10" HidePagination="@(Data.Subscriptions.Length <= 10)">
+        <ChildContent Context="s">
+            <ActionColumn Title="分组">@s.GroupName</ActionColumn>
+            <ActionColumn Title="状态"><Tag Color="@(s.EffectiveStatus == "active" ? "green" : "orange")">@(s.EffectiveStatus == "active" ? "生效中" : s.EffectiveStatus)</Tag></ActionColumn>
+            <ActionColumn Title="每日用量 / 限额">@Money(s.DailyUsageCny) / @Money(s.DailyLimitCny)</ActionColumn>
+            <ActionColumn Title="每周用量 / 限额">@Money(s.WeeklyUsageCny) / @Money(s.WeeklyLimitCny)</ActionColumn>
+            <ActionColumn Title="每月用量 / 限额">@Money(s.MonthlyUsageCny) / @Money(s.MonthlyLimitCny)</ActionColumn>
+            <ActionColumn Title="到期时间">@Date(s.ExpiresAt)</ActionColumn>
+        </ChildContent>
+    </Table>
+}
+<h2>可选套餐</h2>
+@if (Data.Plans.Length == 0) { <Alert Message="暂无在售套餐" ShowIcon="true" /> }
+<div class="plans">
+    @foreach (var p in Data.Plans)
+    {
+        <Card Title="@p.Name">
+            <p>@p.GroupName · @p.ValidityDays 天 · @p.RateMultiplier×</p>
+            @if (!string.IsNullOrEmpty(p.Description)) { <p>@p.Description</p> }
+            <p>日限 @Money(p.DailyLimitCny) · 周限 @Money(p.WeeklyLimitCny) · 月限 @Money(p.MonthlyLimitCny)</p>
+            <p><b>@Money(p.PriceCny)</b> 约 @Money(p.PriceUsd, "$")</p>
+            <Button Type="ButtonType.Primary" Disabled="@Busy" OnClick="() => selected = p">购买/续期</Button>
+        </Card>
+    }
+</div>
+@if (selected is { } plan)
+{
+    <Modal Visible="true" Title="购买或续期" Centered="true" MaskClosable="false" OkText="@("确认购买")"
+           CancelText="@("取消")" OnOk="PurchasePlan" OnCancel="() => selected = null" ConfirmLoading="@Busy">
+        <p>将从余额扣除 @Money(plan.PriceCny)，购买「@plan.Name」@plan.ValidityDays 天。</p>
+    </Modal>
+}
+
+@code {
+    [Parameter, EditorRequired] public Offers Data { get; set; } = default!;
+    [Parameter] public bool Busy { get; set; }
+    [Parameter, EditorRequired] public Func<PortalAction, Task<bool>> Submit { get; set; } = default!;
+    private Plan? selected;
+
+    private async Task PurchasePlan()
+    {
+        if (Busy || selected is not { } plan) return;
+        selected = null;
+        // A failed or ambiguous response must reuse the server-issued operation ID.
+        var body = new Purchase(plan.Id, plan.PurchaseId, plan.PlanVersion);
+        await Submit(new(HttpMethod.Post, "subscriptions/purchase", JsonContent.Create(body, PortalJson.Default.Purchase), "购买成功"));
+    }
+}

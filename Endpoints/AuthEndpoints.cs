@@ -29,8 +29,7 @@ public static class AuthEndpoints
         app.MapGet("/client/models", Models);
         app.MapGet("/client/subscriptions", Subscriptions);
         app.MapPost("/client/subscriptions/purchase", PurchaseSubscription);
-        app.MapGet("/portal", (HttpContext context) => Results.Content(PortalHtml.Page(context), "text/html; charset=utf-8"));
-        app.MapGet("/portal/{**slug}", (HttpContext context) => Results.Content(PortalHtml.Page(context), "text/html; charset=utf-8"));
+        app.MapPortal();
         return app;
     }
 
@@ -88,7 +87,7 @@ public static class AuthEndpoints
         var account = string.IsNullOrWhiteSpace(body.Account) ? (body.Email ?? "") : body.Account;
         var result = await users.LoginAsync(account, body.Password, ctx.Connection.RemoteIpAddress?.ToString(), ct);
         if (result is null) return Results.Unauthorized();
-        ctx.Response.Cookies.Append("ys_session", result.Value.Token, new CookieOptions { HttpOnly = true, Secure = ctx.Request.IsHttps, SameSite = SameSiteMode.Lax, Path = "/", Expires = DateTimeOffset.UtcNow.AddDays(30) });
+        PortalEndpoints.SetSession(ctx, result.Value.Token);
         return Results.Ok(new
         {
             user = new
@@ -106,6 +105,8 @@ public static class AuthEndpoints
 
     private static async Task<IResult> Logout(UserService users, HttpContext ctx, CancellationToken ct)
     {
+        if (ctx.Request.Headers.ContainsKey("X-Portal-User") && await Current(users, ctx, ct) is null)
+            return Results.Unauthorized();
         var tok = ctx.Request.Cookies["ys_session"] ?? ExtractBearerToken(ctx);
         await users.RevokeAsync(tok, ct);
         ctx.Response.Cookies.Delete("ys_session", new CookieOptions { Path = "/" });
@@ -120,6 +121,7 @@ public static class AuthEndpoints
         return Results.Ok(new
         {
             id = u.Id,
+            appName = settings.AppName,
             email = u.Email,
             username = u.Username,
             phone = u.Phone,
@@ -325,8 +327,15 @@ public static class AuthEndpoints
         return auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? auth["Bearer ".Length..].Trim() : null;
     }
 
-    private static async Task<UserEntity?> Current(UserService users, HttpContext ctx, CancellationToken ct) =>
-        await users.ResolveAsync(ctx.Request.Cookies["ys_session"] ?? ExtractBearerToken(ctx), ct);
+    private static async Task<UserEntity?> Current(UserService users, HttpContext ctx, CancellationToken ct)
+    {
+        var user = await users.ResolveAsync(ctx.Request.Cookies["ys_session"] ?? ExtractBearerToken(ctx), ct);
+        // The optional UI binding can reject a stale tab, never select or authenticate a user.
+        if (ctx.Request.Headers.TryGetValue("X-Portal-User", out var id) &&
+            (!int.TryParse(id, out var expected) || user?.Id != expected))
+            return null;
+        return user;
+    }
     private sealed record RegisterBody(string Email, string Password);
     private sealed record QuickRegisterBody(string MachineUid, string? Password = null);
     private sealed record LoginBody(string? Email, string Password, string? Account = null);

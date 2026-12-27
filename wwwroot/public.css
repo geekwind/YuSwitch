@@ -1,37 +1,49 @@
-* { box-sizing: border-box; }
-body { background: #f5f7fb; margin: 0; font-family: system-ui,sans-serif; color:#172033; }
-[data-theme=dark] body { background: #0f172a; color: #f8fafc; }
 .auth-wrap { min-height: 100dvh; padding: 20px; display: grid; place-items: center; }
-.auth-card, .fallback { width: min(410px, 100%); box-shadow: 0 16px 48px #0f234509; }
-.fallback { margin: 10vh auto; padding: 24px; background: white; }
-.fallback :is(input,button) { display: block; width:100%; margin: 8px 0; padding: 12px; }
+.auth-card { width: min(410px, 100%); box-shadow: 0 16px 48px #0f234509; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; }
 .monogram { background: #2563eb; border-radius: 9px; color: white; display: grid; place-items: center; width: 36px; height: 36px; }
-.auth-card h3 { margin: 20px 0 8px; }
+.auth-card h1 { margin: 20px 0 8px; font-size: 24px; color: var(--eg-text); }
 .auth-card .ant-alert { margin: 12px 0; }
 .auth-card form > label { display:block; margin: 16px 0 8px; }
 .auth-card form:not(.ant-form) button[type=submit] { margin-top: 24px; }
 .auth-footer { border-top: 1px solid #8492af36; margin-top: 24px; padding-top: 16px; }
-.portal { max-width: 1320px; margin: auto; padding: 0 28px 40px; }
+.portal { margin: auto; padding: 0 28px 40px; }
 .portal header { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; padding: 24px 0; }
 .metrics, .plans, .key-form { display: grid; gap: 16px; align-items: start; }
 .metrics { grid-template-columns: repeat(4,minmax(0,1fr)); margin: 0 0 18px; }
 .metrics .ant-card { height: 100%; overflow-wrap: anywhere; }
-.metrics .ant-statistic-content { font-variant-numeric: tabular-nums; }
 .plans { grid-template-columns: repeat(auto-fill,minmax(min(100%,270px),1fr)); }
 .key-form { grid-template-columns: 1fr 1fr 1fr auto; }
-.key-form > :last-child { margin-top: 30px; }
 .snippet { white-space: pre-wrap; font-family: monospace; padding: 14px; border-radius: 8px; background: #869ac214; }
 @media (max-width: 880px) {
   .metrics, .key-form { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
   .portal { padding-inline: 14px; }
   .portal .ant-card-body { padding: 14px; }
-  .metrics .ant-statistic-content { font-size: 18px; }
 }
 @media (max-width: 560px) {
   .key-form { grid-template-columns: 1fr; }
-  .key-form > .ant-form-item { margin: 0 0 8px; }
   .key-form button { width: 100%; margin-bottom: 10px; }
   .portal header { padding: 16px 0; }
-  .portal header .ant-space { max-width: 100%; overflow-wrap: anywhere; }
 }
+.auth-modes { display: flex; gap: 8px; margin-top: 20px; }
+.auth-modes .ant-btn { flex: 1; }
+.auth-card .ant-input, .auth-card .ant-btn { height: 40px; }
+.auth-modes a.ant-btn { display: grid; place-content: center; }
+.portal, .auth-wrap { color: var(--eg-text); }
+.portal header > div, .metrics strong { overflow-wrap: anywhere; }
+.portal h2 { margin: 24px 0 12px; font-size: 16px; color: var(--eg-text); }
+.portal .ant-table-content { overflow-x: auto; }
+.portal .ant-pagination { margin-top: 16px; }
+.portal .ant-tabs { min-width: 0; }
+.portal .ant-alert { margin-bottom: 16px; }
+.portal .key-form { margin-bottom: 16px; align-items: end; }
+.key-form label, .metrics strong { display: block; margin-bottom: 6px; }
+.metrics strong { font-size: clamp(18px, 2vw, 24px); font-variant-numeric: tabular-nums; }
+.metrics small, .portal small { color: var(--eg-text-2); }
+.snippet { overflow-wrap: anywhere; }
+.portal .actions { display: flex; gap: 8px; align-items: center; }
+.portal .key-form > * { min-width: 0; margin-top: 0; }
+.portal .key-form .ant-select { width: 100%; }
+.portal .ant-table th { white-space: nowrap; }
+.portal header .actions { flex-wrap: wrap; }
+.portal .ant-empty { margin: 32px auto; color: var(--eg-text-2); }

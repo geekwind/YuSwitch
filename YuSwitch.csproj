@@ -18,7 +18,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <!-- Keep local publish output dirs out of the Web SDK's default item
          globs, or their appsettings/web.config get re-published nested. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);publish-*/**;publish/**;Frontend/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);publish-*/**;publish/**;Portal/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
@@ -68,6 +68,33 @@
     <EmbeddedResource Include="$(NuGetPackageRoot)/antdesign/$(AntDesignVersion)/staticwebassets/js/ant-design-blazor.js"
                       Link="wwwroot\_content\AntDesign\js\ant-design-blazor.js" />
   </ItemGroup>
+
+  <!-- Build the public client separately. Never pass the server RID, single-file
+       settings or Windows desktop references to the browser project. -->
+  <PropertyGroup>
+    <PortalBuildDir>$(BaseIntermediateOutputPath)portal/$(Configuration)/$(TargetFramework)</PortalBuildDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <PortalSource Include="Portal/**/*.razor;Portal/**/*.cs;Portal/Portal.csproj;Portal/wwwroot/**;YuSwitch.csproj"
+                  Exclude="Portal/bin/**;Portal/obj/**" />
+  </ItemGroup>
+  <Target Name="PublishPortal" Inputs="@(PortalSource)" Outputs="$(PortalBuildDir)/site/wwwroot/index.html">
+    <!-- The SDK fingerprints framework files. Exclude obsolete revisions on incremental publishes. -->
+    <ItemGroup>
+      <_StalePortalAsset Include="$(PortalBuildDir)/site/wwwroot/_framework/*" />
+    </ItemGroup>
+    <Delete Files="@(_StalePortalAsset)" />
+    <Exec StandardOutputImportance="Low" Command="dotnet publish Portal/Portal.csproj -c Release -p:AntDesignVersion=$(AntDesignVersion) --artifacts-path &quot;$(PortalBuildDir)/artifacts&quot; -o &quot;$(PortalBuildDir)/site&quot;" />
+    <Touch Files="$(PortalBuildDir)/site/wwwroot/index.html" />
+  </Target>
+  <Target Name="EmbedPortal" DependsOnTargets="PublishPortal" BeforeTargets="AssignTargetPaths;_CalculateEmbeddedFilesManifestInputs">
+    <ItemGroup>
+      <EmbeddedResource Include="$(PortalBuildDir)/site/wwwroot/index.html" Link="portal\index.html" />
+      <_PortalAsset Include="$(PortalBuildDir)/site/wwwroot/_framework/*;$(PortalBuildDir)/site/wwwroot/_content/AntDesign/*.lib.module.js"
+                        Exclude="$(PortalBuildDir)/site/wwwroot/_framework/*.gz" />
+      <EmbeddedResource Include="@(_PortalAsset)" Link="portal\_framework\%(_PortalAsset.Filename)%(_PortalAsset.Extension)" />
+    </ItemGroup>
+  </Target>
 
   <!-- The scoped-CSS bundle (YuSwitch.styles.css) is build-generated, so
        the static wwwroot glob above never sees it. Inject it into the embedded

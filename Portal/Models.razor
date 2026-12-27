@@ -1,0 +1,33 @@
+<p>每百万 Token 的价格，按人民币和原币种显示。</p>
+@if (Items.Length == 0)
+{
+    <Empty Description="@("暂无可用模型")" />
+}
+else
+{
+    <Table RowKey="item => item.Id" DataSource="@Items" ScrollX="max-content" Size="TableSize.Small" PageSize="10" HidePagination="@(Items.Length <= 10)">
+        <ChildContent Context="m">
+            <ActionColumn Title="模型">@m.Id @if (m.LongContextThreshold > 0) { <div>长文本 &gt; @m.LongContextThreshold</div> }</ActionColumn>
+            <ActionColumn Title="输入">@Price(m.InputCnyPer1M, m.InputPricePer1M, m.Currency)</ActionColumn>
+            <ActionColumn Title="输出">@Price(m.OutputCnyPer1M, m.OutputPricePer1M, m.Currency)</ActionColumn>
+            <ActionColumn Title="缓存读取">@Price(m.CacheReadCnyPer1M, m.CacheReadPricePer1M, m.Currency)</ActionColumn>
+            <ActionColumn Title="缓存写入">@Price(m.CacheCreationCnyPer1M, m.CacheCreationPricePer1M, m.Currency)</ActionColumn>
+            <ActionColumn Title="推理">@Price(m.ReasoningCnyPer1M, m.ReasoningPricePer1M, m.Currency)</ActionColumn>
+            <ActionColumn Title="币种">@m.Currency</ActionColumn>
+            <ActionColumn Title="能力">
+                @if (m.Vision) { <Tag>视觉</Tag> }
+                @if (m.Tools) { <Tag>工具</Tag> }
+                @if (m.Reasoning) { <Tag>推理</Tag> }
+                @if (m.Embeddings) { <Tag>向量</Tag> }
+                @if (m.Rerank) { <Tag>重排</Tag> }
+                @if (m.ImageGen) { <Tag>生图</Tag> }
+                @if (m.Audio) { <Tag>语音</Tag> }
+            </ActionColumn>
+        </ChildContent>
+    </Table>
+}
+@code {
+    [Parameter] public ModelPrice[] Items { get; set; } = [];
+    private static RenderFragment Price(decimal cny, decimal raw, string currency) =>
+        @<span>@Money(cny)<br /><small>@Money(raw, currency == "USD" ? "$" : "¥")</small></span>;
+}
