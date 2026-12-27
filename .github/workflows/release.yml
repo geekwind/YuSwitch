@@ -14,43 +14,43 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The project is dual-targeted (net8.0 headless + net8.0-windows desktop
+        # The project is dual-targeted (net10.0 headless + net10.0-windows desktop
         # shell). dotnet publish on a dual-targeted csproj REQUIRES -f, and the
-        # desktop GUI/WebView2 only compiles for net8.0-windows (on Windows).
+        # desktop GUI/WebView2 only compiles for net10.0-windows (on Windows).
         include:
           - os: windows-latest
             rid: win-x64
-            tfm: net8.0-windows
+            tfm: net10.0-windows
             archive: zip
           - os: windows-latest
             rid: win-arm64
-            tfm: net8.0-windows
+            tfm: net10.0-windows
             archive: zip
           - os: ubuntu-latest
             rid: linux-x64
-            tfm: net8.0
+            tfm: net10.0
             archive: tar.gz
           - os: ubuntu-latest
             rid: linux-arm64
-            tfm: net8.0
+            tfm: net10.0
             archive: tar.gz
           - os: macos-latest
             rid: osx-x64
-            tfm: net8.0
+            tfm: net10.0
             archive: tar.gz
           - os: macos-latest
             rid: osx-arm64
-            tfm: net8.0
+            tfm: net10.0
             archive: tar.gz
 
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup .NET 8
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Publish single-file (self-contained, embedded assets)
         shell: bash
@@ -176,7 +176,7 @@ jobs:
           body: |
             ## YuSwitch ${{ github.ref_name }}
 
-            > 基于 .NET 8 的 AI 模型网关 —— OpenAI / Anthropic 双协议兼容，内置 Blazor Server 管理界面，单文件无依赖运行。
+            > 基于 .NET 10 的 AI 模型网关 —— OpenAI / Anthropic 双协议兼容，内置 Blazor Server 管理界面，单文件无依赖运行。
 
             ### 下载
 

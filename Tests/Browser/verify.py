@@ -1,0 +1,825 @@
+"""Browser regression suite. Only use locally built YuSwitch binaries."""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import traceback
+import urllib.request
+import uuid
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+repo = Path(__file__).resolve().parents[2]
+
+password = uuid.uuid4().hex
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+base = "http://127.0.0.1:" + str(free_port())
+
+routes = [
+    "/",
+    "/services",
+    "/pricing",
+    "/groups",
+    "/apikeys",
+    "/users",
+    "/playground",
+    "/usage",
+    "/logs",
+    "/dispatch-trace",
+    "/realtime",
+    "/profit",
+    "/settings",
+    "/portal",
+    "/admin/login",
+    "/Error",
+]
+
+
+@contextmanager
+def run(root, engine, exe):
+    db = "test"
+    env = dict(
+        os.environ,
+        ASPNETCORE_ENVIRONMENT="Production" if exe else "Development",
+        YUSWITCH_ADMIN_PASSWORD=password,
+    )
+    with open(root / (db + "-server.log"), "w") as log:
+        app = subprocess.Popen(
+            ([exe] if exe else ["dotnet", "bin/Debug/net10.0/YuSwitch.dll"])
+            + [
+                "--headless",
+                "--urls",
+                base,
+                "--Database:Path=" + str(root / (db + ".db")),
+            ],
+            cwd=root if exe else repo,
+            env=env,
+            stdout=log,
+            stderr=log,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            for _ in range(60):
+                if app.poll() is not None:
+                    raise Exception("server exited")
+                try:
+                    with urllib.request.urlopen(base + "/health", timeout=1):
+                        if (root / "test.db").exists():
+                            break
+                    time.sleep(0.2)
+                except OSError:
+                    time.sleep(0.2)
+            else:
+                raise RuntimeError("Server startup timed out")
+            with sync_playwright() as pw:
+                b = getattr(pw, engine).launch()
+                print(engine, b.version, base, flush=True)
+                try:
+                    yield b
+                finally:
+                    b.close()
+        finally:
+            app.terminate()
+            app.wait()
+
+
+def capture(page, out, name):
+    page.wait_for_timeout(450)
+    page.screenshot(
+        path=out / (name + ".png"), full_page=True, animations="disabled", timeout=15000
+    )
+    row = page.evaluate(
+        """() => ({title:document.title,overflow:document.documentElement.scrollWidth-innerWidth, buttons:document.querySelectorAll("button:not(.ant-btn):not([class*=ant-])").length,antd:document.querySelectorAll('[class^=ant-]').length,err:!!document.querySelector('#blazor-error-ui')?.offsetWidth, h:document.body.scrollHeight, x:[...document.querySelectorAll('body *')].filter(e=>e.offsetWidth&&e.getBoundingClientRect().right>innerWidth+2&&e.offsetWidth>35).slice(0,4).map(el=>el.className?.baseVal||el.className)})"""
+    )
+    row.update(
+        page.evaluate("""() => ({
+        brokenLabels:[...document.querySelectorAll('label[for]')].filter(l=>!l.control).map(l=>l.htmlFor),
+        tables:[...document.querySelectorAll('.ant-table-content,.ant-table-body')].filter(el=>el.offsetWidth&&el.scrollWidth>el.clientWidth+1).map(el=>{
+           el.scrollLeft=el.scrollWidth
+           const moved=el.scrollLeft>0
+           el.scrollLeft=0
+           return moved
+        })
+    })""")
+    )
+    print(name, row, flush=True)
+    assert not row["err"] and row["antd"] and row["title"] and row["overflow"] <= 0, row
+    assert not row["brokenLabels"] and all(row["tables"]), row
+    return row
+
+
+def scan(b, root, name, mobile=False, theme="light"):
+    out = root / name
+    out.mkdir(exist_ok=True)
+    ctx = b.new_context(
+        viewport={"width": 390 if mobile else 1440, "height": 844 if mobile else 960},
+        locale="zh-CN",
+    )
+    if theme == "dark":
+        ctx.add_init_script("localStorage.setItem('eg-theme','dark')")
+    page = ctx.new_page()
+    errs = []
+    data = {}
+    page.on("pageerror", lambda e: errs.append(str(e)))
+    page.on(
+        "console", lambda m: errs.append(m.text[:420]) if m.type == "error" else None
+    )
+    page.on(
+        "response",
+        lambda r: errs.append(str(r.status) + " " + r.url) if r.status >= 400 else None,
+    )
+    for url in routes:
+        errs.clear()
+        page.goto(base + url, wait_until="load")
+        page.wait_for_timeout(500)
+        n = url.strip("/").replace("/", "-") or "home"
+        data[n] = capture(page, out, n)
+        data[n]["errors"] = errs.copy()
+        if errs:
+            print(errs[:2])
+    (out / "results.json").write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8"
+    )
+    assert not any(row["errors"] for row in data.values()), (
+        "See results.json for page failures"
+    )
+    ctx.close()
+
+
+def check_navigation(browser, root):
+    name = "navigation"
+    out = root / name
+    out.mkdir(exist_ok=True)
+    errors = []
+    for mobile in [False, True]:
+        page = browser.new_page(
+            viewport=dict(width=390 if mobile else 1366, height=844 if mobile else 800),
+            locale="zh-CN",
+        )
+        page.set_default_timeout(5500)
+        page.on("pageerror", lambda e: errors.append(str(e)[:200]))
+        page.on(
+            "console",
+            lambda m: errors.append(m.text[:200]) if m.type == "error" else None,
+        )
+        page.on(
+            "response",
+            lambda r: errors.append(str(r.status) + " " + r.url)
+            if r.status >= 400
+            else None,
+        )
+        try:
+            page.goto(base + "/")
+            page.wait_for_timeout(900)
+            if not mobile:
+                for asset in [
+                    "_content/AntDesign/css/ant-design-blazor.css",
+                    "_content/AntDesign/js/ant-design-blazor.js",
+                    "js/public.js",
+                    "js/public.css",
+                    "js/eg.js",
+                    "_framework/blazor.web.js",
+                    "YuSwitch.styles.css",
+                ]:
+                    res = page.request.get(base + "/" + asset)
+                    assert res.ok and len(res.body()) > 500, (asset, res.status)
+                page.locator(".rail-toggle").click()
+                expect(page.locator("html")).to_have_attribute("data-rail", "collapsed")
+                capture(page, out, "rail")
+                page.locator(".rail-toggle").click()
+                page.locator(".eg-theme-toggle").click()
+                expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+                page.reload()
+                page.wait_for_timeout(600)
+                expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+                page.locator(".eg-theme-toggle").click()
+                expect(page.locator("html")).to_have_attribute("data-theme", "light")
+            for url in routes[1:13] + ["/"]:
+                if mobile:
+                    page.locator(".mobile-trigger button").click()
+                    expect(page.locator("#app-menu")).to_be_visible()
+                    if url == "/services":
+                        capture(page, out, "menu")
+                page.locator('#app-menu a[href="' + url[1:] + '"]').click()
+                expect(page).to_have_url(base + url)
+                expect(page.locator("article h1").first).to_be_visible()
+                expect(page.locator("#app-menu a.active")).to_have_attribute(
+                    "href", url[1:]
+                )
+                if mobile:
+                    expect(page.locator("#app-menu")).to_be_hidden()
+                expect(page.locator("#blazor-error-ui")).to_be_hidden()
+                if url == "/apikeys":
+                    page.locator(".ant-collapse-header").first.click()
+                    expect(page.locator(".ant-collapse pre")).to_be_visible()
+                if mobile and url in ("/apikeys", "/services", "/groups", "/users"):
+                    page.locator(".eg-pagehead .ant-btn-primary").first.click()
+                    expect(
+                        page.locator(".ant-modal:visible,.ant-drawer:visible").first
+                    ).to_be_visible()
+                    capture(page, out, "mobile-" + url[1:])
+                    page.locator(
+                        ".ant-modal-close:visible,.ant-drawer-close:visible"
+                    ).first.click()
+                    page.wait_for_timeout(450)
+            assert not errors, errors[:4]
+        except Exception:
+            print(errors[:4], flush=True)
+            page.screenshot(path=out / "error.png")
+            raise
+        finally:
+            page.close()
+        print("Navigation OK", mobile, flush=True)
+
+
+bodies = []
+
+
+class Upstream(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        body = json.dumps(dict(data=[dict(id="qa-chat")])).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        bodies.append(body)
+        stream = body.get("stream", False)
+        msg = dict(role="assistant", content="OK local test")
+        reply = dict(
+            id="chatcmpl-test",
+            object="chat.completion",
+            model="qa-chat",
+            choices=[dict(index=0, message=msg, finish_reason="stop")],
+            usage=dict(prompt_tokens=100, completion_tokens=40, total_tokens=140),
+        )
+        if stream:
+            reply["object"] = "chat.completion.chunk"
+            reply["choices"][0]["delta"] = reply["choices"][0].pop("message")
+            result = "data: " + json.dumps(reply) + "\n\ndata: [DONE]\n\n"
+        else:
+            result = json.dumps(reply)
+        self.send_response(200)
+        self.send_header(
+            "Content-Type", "text/event-stream" if stream else "application/json"
+        )
+        self.end_headers()
+        self.wfile.write(result.encode())
+
+
+def workflows(b, out, server):
+    out.mkdir(exist_ok=True)
+    ctx = b.new_context(viewport={"width": 1440, "height": 960}, locale="zh-CN")
+    p = ctx.new_page()
+    p.set_default_timeout(8000)
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)[:260]))
+    p.on(
+        "console", lambda m: errors.append(m.text[:280]) if m.type == "error" else None
+    )
+    p.on(
+        "response",
+        lambda r: errors.append(str(r.status) + " " + r.url)
+        if r.status >= 400
+        else None,
+    )
+
+    def goto(path):
+        res = p.goto(base + "/" + path)
+        assert res.status == 200, (path, res.status)
+        p.wait_for_timeout(650)
+
+    def shot(name):
+        p.wait_for_timeout(410)
+        p.screenshot(
+            path=out / (name + ".png"),
+            animations="disabled",
+            full_page=not p.locator(".ant-modal:visible,.ant-drawer:visible").count(),
+        )
+        assert not p.locator("#blazor-error-ui:visible").count()
+        print("PASS", name, flush=True)
+
+    def click(name, parent=None):
+        (parent or p).locator("button:visible").filter(
+            has_text=re.compile(r"^\s*" + r"\s*".join(map(re.escape, name)) + r"\s*$")
+        ).first.click()
+        p.wait_for_timeout(280)
+
+    def tab(name):
+        p.locator(".ant-tabs-tab:visible").filter(has_text=name).first.click()
+        p.wait_for_timeout(300)
+
+    def fill(selector, value):
+        el = p.locator(selector).first if isinstance(selector, str) else selector
+        if el.locator("input").count():
+            el = el.locator("input").first
+        el.fill(value)
+        el.press("Tab")
+        p.wait_for_timeout(130)
+
+    def choose(el, option):
+        el.click()
+        p.locator(".ant-select-item-option:visible").filter(
+            has_text=option
+        ).first.click()
+        p.wait_for_timeout(300)
+
+    def get(path):
+        return ctx.request.get(base + "/admin/" + path).json()
+
+    def row(text):
+        return p.locator("tbody tr").filter(has_text=text).first
+
+    def modal():
+        return p.locator(".ant-modal:visible").last
+
+    def close():
+        modal().locator(".ant-modal-close").click()
+        p.wait_for_timeout(400)
+
+    def editService():
+        goto("services")
+        click("新建服务")
+        panel = p.locator(".ant-drawer")
+        fill(panel.locator("input.ant-input").first, "云端测试服务")
+        fill(
+            'input[placeholder="https://api.example.com/v1"]',
+            f"http://127.0.0.1:{server.server_port}/v1",
+        )
+        fill('input[placeholder="sk-..."]', "qa-placeholder")
+        fill(panel.locator("input.ant-input-number-input").first, "0.75")
+        shot("service-basic")
+        for i, title in enumerate(["限额", "模型重定向", "模型映射", "联网搜索"]):
+            tab(title)
+            shot("service-tab" + str(i))
+        tab("基础")
+        click("保存", panel)
+        assert get("services")[0]["costMultiplier"] == 0.75
+        shot("services")
+        click("编辑", row("云端测试服务"))
+        click("保存", panel)
+        assert get("services")[0]["costMultiplier"] == 0.75
+        click("模型", row("云端测试服务"))
+        fill('input[placeholder="模型名称 (客户端)"]', "qa-chat")
+        fill('input[placeholder="别名 (逗号分隔)"]', "qa-alias")
+        click("添加模型")
+        shot("models")
+        assert get("services")[0]["models"][0]["modelName"] == "qa-chat"
+        click("编辑", modal())
+        shot("model-edit")
+        click("保存", modal())
+        close()
+        assert get("services")[0]["models"][0]["modelName"] == "qa-chat"
+
+    def users():
+        goto("users")
+        click("新建用户")
+        click("创建")
+        expect(p.locator(".invalid-feedback").first).to_be_visible()
+        shot("new-user-invalid")
+        fill("#cEmail", "billing@example.com")
+        fill("#cPassword", "dummy-test-123")
+        fill("#cInitBalance", "25")
+        click("创建")
+        r = row("billing@example.com")
+        expect(r).to_be_visible()
+        click("编辑", r)
+        shot("edit-user")
+        click("取消", modal())
+        click("充值/调账", r)
+        fill("#adjAmount", "12.5")
+        shot("adjust")
+        click("确认入账", modal())
+        click("流水", r)
+        shot("ledger")
+        close()
+        click("订阅", r)
+        shot("user-subscriptions")
+        close()
+        u = next(u for u in get("users") if u["email"] == "billing@example.com")
+        assert u["balance"] == 375000000000, u["balance"]
+
+    def groups():
+        goto("groups")
+        click("新建分组")
+        fill("#gName", "取消的分组")
+        label = modal().locator(".console-switch-label").filter(has_text="专属分组")
+        label.locator("span").last.click()
+        expect(label.get_by_role("switch")).to_have_attribute("aria-checked", "true")
+        click("取消", modal())
+        expect(row("取消的分组")).to_have_count(0)
+        click("新建分组")
+        expect(label.get_by_role("switch")).to_have_attribute("aria-checked", "false")
+        fill("#gName", "标准分组")
+        shot("new-group")
+        click("保存", modal())
+        expect(row("标准分组")).to_be_visible()
+        click("用户倍率", row("标准分组"))
+        shot("user-rates")
+        close()
+        click("新建分组")
+        fill("#gName", "订阅分组")
+        choose(modal().locator(".ant-select").first, "subscription")
+        shot("subscription-group")
+        click("保存", modal())
+        tab("订阅套餐")
+        click("新建套餐")
+        choose(modal().locator(".ant-select").first, "订阅分组")
+        fill("#pName", "测试月卡")
+        shot("new-plan")
+        click("保存", modal())
+        expect(row("测试月卡")).to_be_visible()
+        shot("plans")
+
+    def keys():
+        goto("apikeys")
+        click("新建 Key")
+        form = modal()
+        fill(form.locator("input.ant-input").first, "测试密钥")
+        choose(form.locator(".ant-select").nth(0), "billing@example.com")
+        choose(form.locator(".ant-select").nth(1), "标准分组")
+        fill("#maxConcurrent", "3")
+        shot("new-key")
+        click("保存", form)
+        r = row("测试密钥")
+        expect(r).to_be_visible()
+        k = get("apikeys")[0]
+        assert k["groupId"] and k["userId"] and k["maxConcurrency"] == 3
+        k.update(
+            quotaLimit=900000000000,
+            rateLimit5h=200000000000,
+            rateLimit1d=400000000000,
+            rateLimit7d=800000000000,
+        )
+        assert ctx.request.put(base + "/admin/apikeys/" + str(k["id"]), data=k).ok
+        goto("apikeys")
+        click("编辑", r)
+        click("保存", form)
+        for enabled in [False, True]:
+            r.locator(".ant-switch").click()
+            p.wait_for_timeout(500)
+            after = get("apikeys")[0]
+            for kf in [
+                "quotaLimit",
+                "groupId",
+                "userId",
+                "maxConcurrency",
+                "rateLimit5h",
+                "rateLimit1d",
+                "rateLimit7d",
+            ]:
+                assert after[kf] == k[kf], kf
+            assert after["enabled"] == enabled
+        shot("key-roundtrip")
+        r.locator('button[aria-label="删除 API Key"]').click()
+        shot("confirm-delete")
+        click("取消", modal())
+        assert get("apikeys")
+
+    def playground():
+        goto("playground")
+        choose(p.locator(".pg-config .ant-select").nth(1), "qa-alias")
+        click("发送")
+        expect(p.locator(".pg-response")).to_contain_text("OK local test")
+        assert [m["role"] for m in bodies[-1]["messages"] if m["role"] != "system"] == [
+            "user"
+        ]
+        shot("playground-stream")
+        click("清空")
+        p.locator(".pg-switches .ant-switch").first.click()
+        click("发送")
+        expect(p.locator(".pg-response")).to_contain_text("OK local test")
+        shot("playground-json")
+        assert [m["role"] for m in bodies[-1]["messages"] if m["role"] != "system"] == [
+            "user"
+        ]
+        fill('textarea[placeholder="说点什么..."]', "followup")
+        click("发送")
+        expect(p.locator(".pg-response")).to_contain_text("OK local test")
+        assert [m["role"] for m in bodies[-1]["messages"] if m["role"] != "system"] == [
+            "user",
+            "assistant",
+            "user",
+        ]
+        click("Anthropic")
+        click("清空")
+        click("发送")
+        expect(p.locator(".pg-response")).to_contain_text("OK local test")
+        shot("playground-anthropic")
+
+    def observe():
+        for path in ["", "usage", "logs", "dispatch-trace", "realtime", "profit"]:
+            goto(path)
+            shot(path or "home")
+            if path in ("", "usage", "logs"):
+                choose(p.locator(".eg-filterbar .ant-select").first, "最近 6 小时")
+                click("查询")
+                click("重置")
+            if path == "logs":
+                choose(p.locator(".eg-filterbar .ant-select").last, "失败")
+                click("查询")
+                expect(p.locator(".ant-table-row-expand-icon")).to_have_count(0)
+                click("重置")
+                p.locator(".ant-table-row-expand-icon").first.click()
+                expect(p.locator(".eg-logdetail2")).to_be_visible()
+                shot("log-detail")
+            if path == "profit":
+                for n in ["按模型", "按分组", "按用户", "亏损"]:
+                    tab(n)
+                    shot("profit-" + n)
+
+    def pricing():
+        goto("pricing")
+        fill("#catModel", "qa-chat")
+        fill("#catIn", "8")
+        fill("#catOut", "24")
+        click("保存至价目表")
+        fill('input[placeholder="搜索价目表模型..."]', "qa-chat")
+        expect(row("qa-chat")).to_be_visible()
+        shot("catalog")
+        click("导入 LiteLLM JSON")
+        fill(
+            "textarea#litellmJson",
+            json.dumps(
+                {
+                    "qa-import": {
+                        "input_cost_per_token": 0.000004,
+                        "output_cost_per_token": 0.000012,
+                    }
+                }
+            ),
+        )
+        shot("import-catalog")
+        click("开始导入", modal())
+        expect(modal()).to_have_count(0)
+        fill('input[placeholder="搜索价目表模型..."]', "qa-import")
+        expect(row("qa-import")).to_be_visible()
+        shot("imported-catalog")
+        tab("服务商模型覆盖")
+        click("改价")
+        shot("override-pricing")
+        click("取消")
+
+    def settings():
+        goto("settings")
+        tab("监听")
+        port = get("settings")["listen_port"]
+        fill('input[placeholder="5078"]', "70000")
+        click("保存")
+        expect(p.locator(".eg-toast-wrap")).to_contain_text("65535")
+        shot("invalid-port")
+        tab("基础信息")
+        fill(
+            "#sec-basic input.ant-input"
+            if p.locator("#sec-basic").count()
+            else "input.ant-input",
+            "测试网关",
+        )
+        click("保存")
+        assert get("settings")["listen_port"] == port
+        expect(p.locator(".brand-name")).to_have_text("测试网关")
+        click("恢复默认")
+        expect(p.locator(".brand-name")).not_to_have_text("测试网关")
+        p.locator(".ant-radio-wrapper").nth(1).click()
+        expect(p.locator('input[placeholder="🚀"]')).to_be_visible()
+        shot("logo")
+        p.locator(".ant-radio-wrapper").first.click()
+        for i, name in enumerate(
+            ["监听", "检查更新", "联网搜索", "健康探测", "负载均衡", "配置备份"]
+        ):
+            tab(name)
+            shot("settings-" + str(i))
+            if name == "联网搜索":
+                fill('input[type="password"]', "qa-local-key-123456")
+                click("保存搜索密钥")
+                expect(
+                    p.locator('button[aria-label="清除 Tavily API Key"]')
+                ).to_be_visible()
+            if name == "健康探测":
+                p.locator(".console-help-trigger").first.click()
+                shot("help")
+                p.locator("h1").click()
+                expect(p.locator(".ant-popover:visible")).to_have_count(0)
+
+    def check_confirmation(expected):
+        text = modal().locator(".ant-modal-confirm-content")
+        expect(text).to_contain_text(expected)
+        # Confirm that no notification is painted over any part of the text.
+        assert text.evaluate("""element => {
+            const box = element.getBoundingClientRect();
+            return [...document.querySelectorAll('.ant-message-notice-content')].every(notice => {
+                const n = notice.getBoundingClientRect();
+                return n.bottom <= box.top || n.top >= box.bottom ||
+                       n.right <= box.left || n.left >= box.right;
+            });
+        }"""), "A notification obscured the confirmation"
+
+    def portal():
+        goto("admin/login")
+        expect(p.locator("#acc")).to_be_visible()
+        shot("admin-login")
+        fill("#acc", "admin")
+        fill("#pwd", password)
+        click("账号密码登录")
+        expect(p.locator(".nav-scrollable")).to_be_visible()
+        assert any(c["name"] == "eg_admin_session" for c in ctx.cookies())
+        p.locator('a[href="/admin/logout"]').click()
+        expect(p.locator("#acc")).to_be_visible()
+        assert not any(c["name"] == "eg_admin_session" for c in ctx.cookies())
+        goto("portal")
+        tab("注册账号")
+        fill("#account", "portal@example.com")
+        fill("#password", "local-qa-password")
+        click("注册并登录")
+        expect(p.locator(".metrics")).to_be_visible()
+        shot("portal-registered")
+        click("退出登录")
+        fill("#account", "billing@example.com")
+        fill("#password", "dummy-test-123")
+        click("登录")
+        expect(p.locator(".metrics")).to_be_visible()
+        fill("#name", "用户密钥")
+        click("生成 Key")
+        expect(row("用户密钥")).to_be_visible()
+        shot("portal-keys")
+        click("停用", row("用户密钥"))
+        click("启用", row("用户密钥"))
+        click("删除", row("用户密钥"))
+        shot("portal-delete")
+        check_confirmation("用户密钥")
+        click("删除", modal())
+        expect(row("用户密钥")).to_have_count(0)
+
+        def balance():
+            return next(
+                u["balance"]
+                for u in get("users")
+                if u["email"] == "billing@example.com"
+            )
+
+        before = balance()
+        tab("订阅套餐")
+        click("购买/续期")
+        shot("portal-buy")
+        check_confirmation("¥20.00")
+        click("确认购买", modal())
+        expect(row("订阅分组")).to_be_visible()
+        shot("portal-subs")
+        assert before - balance() == 200000000000
+        for i, n in enumerate(["模型与单价", "调用记录", "余额流水"]):
+            tab(n)
+            shot("portal-panel" + str(i))
+        p.reload()
+        expect(p.locator(".metrics")).to_be_visible()
+        click("退出登录")
+        expect(p.locator("#account")).to_be_visible()
+
+    failed = []
+    for fn in [
+        editService,
+        users,
+        groups,
+        keys,
+        pricing,
+        playground,
+        observe,
+        settings,
+        portal,
+    ]:
+        try:
+            fn()
+        except Exception as e:
+            failed.append(fn.__name__)
+            print(
+                "FAIL",
+                fn.__name__,
+                str(e)[:320],
+                traceback.format_exc().split('File "')[-2][:160]
+                if len(traceback.format_exc().split('File "')) > 1
+                else "",
+                flush=True,
+            )
+            p.screenshot(path=out / ("error-" + fn.__name__ + ".png"))
+            (out / ("error-" + fn.__name__ + ".txt")).write_text(
+                traceback.format_exc(), encoding="utf8"
+            )
+        finally:
+            if errors:
+                failed.append(fn.__name__ + " console")
+                print("CONSOLE", errors[:3], flush=True)
+                errors.clear()
+    ctx.close()
+    print("FAILED", failed, flush=True)
+    return failed
+
+
+def portal_views(b, root, name, mobile, dark):
+    p = b.new_page(
+        viewport=dict(width=390 if mobile else 1440, height=844 if mobile else 960),
+        locale="zh-CN",
+    )
+    if dark:
+        p.add_init_script("localStorage.setItem('eg-theme','dark')")
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.on(
+        "console", lambda m: errors.append(m.text[:200]) if m.type == "error" else None
+    )
+    p.on(
+        "response",
+        lambda r: errors.append(str(r.status) + " " + r.url)
+        if r.status >= 400
+        else None,
+    )
+    p.goto(base + "/portal")
+    p.locator("#account").fill("billing@example.com")
+    p.locator("#password").fill("dummy-test-123")
+    p.locator("button[type=submit]").click()
+    expect(p.locator(".metrics")).to_be_visible()
+    for i, label in enumerate(
+        ["我的 API Keys", "订阅套餐", "模型与单价", "调用记录", "余额流水"]
+    ):
+        tab = p.locator(".ant-tabs-tab").filter(has_text=label).first
+        tab = tab.locator("[role=tab]")
+        tab.focus()
+        tab.press("Enter")
+        expect(tab).to_have_attribute("aria-selected", "true", timeout=2500)
+        capture(p, root / name, "portal-" + str(i))
+    p.close()
+    assert not errors, errors
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Exercise YuSwitch with an isolated SQLite database and local mock provider."
+    )
+    parser.add_argument(
+        "--exe",
+        type=Path,
+        help="Standalone release executable to copy into an empty directory",
+    )
+    parser.add_argument(
+        "--engine", choices=["chromium", "firefox", "webkit"], default="chromium"
+    )
+    parser.add_argument("--navigation-only", action="store_true")
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("Browser assertions require Python without -O")
+    # The system HTTP proxy can strip WebSocket upgrade headers on loopback.
+    for key in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ):
+        os.environ.pop(key, None)
+    os.environ["NO_PROXY"] = "127.0.0.1,localhost,::1"
+    parent = repo / ".cachetest" / "browser"
+    parent.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix=args.engine + "-", dir=parent))
+    print(root, flush=True)
+    exe = shutil.copy2(args.exe, root) if args.exe else None
+    with run(root, args.engine, exe) as b:
+        check_navigation(b, root)
+        if args.navigation_only:
+            return
+        with ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                failures = workflows(b, root / "flows", server)
+                if failures:
+                    raise RuntimeError(failures)
+                for name in ("desktop", "mobile", "dark"):
+                    mobile = name == "mobile"
+                    scan(b, root, name, mobile, "dark" if name == "dark" else "light")
+                    portal_views(b, root, name, mobile, name == "dark")
+            finally:
+                server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

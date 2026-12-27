@@ -29,8 +29,8 @@ public static class AuthEndpoints
         app.MapGet("/client/models", Models);
         app.MapGet("/client/subscriptions", Subscriptions);
         app.MapPost("/client/subscriptions/purchase", PurchaseSubscription);
-        app.MapGet("/portal", () => Results.Content(PortalHtml.Page, "text/html; charset=utf-8"));
-        app.MapGet("/portal/{**slug}", () => Results.Content(PortalHtml.Page, "text/html; charset=utf-8"));
+        app.MapGet("/portal", (HttpContext context) => Results.Content(PortalHtml.Page(context), "text/html; charset=utf-8"));
+        app.MapGet("/portal/{**slug}", (HttpContext context) => Results.Content(PortalHtml.Page(context), "text/html; charset=utf-8"));
         return app;
     }
 

@@ -20,11 +20,13 @@
 </div>
 
 <div class="trace-toolbar">
-    <label class="trace-filter-label">模型</label>
-    <select class="form-select form-select-sm trace-model-select" value="@modelFilter" @onchange="OnModelChange">
-        <option value="">全部模型</option>
-        @foreach (var m in modelOptions) { <option value="@m">@m</option> }
-    </select>
+    <label for="field-modelFilter_list" class="trace-filter-label">模型</label>
+    <AntDesign.Select Id="field-modelFilter" TItemValue="string" TItem="string" Class="trace-model-select" @bind-Value="modelFilter" @bind-Value:after="LoadAsync">
+        <SelectOptions>
+            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@string.Empty" Label="全部模型" />
+            @foreach (var m in modelOptions) { <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@m" Label="@m" /> }
+        </SelectOptions>
+    </AntDesign.Select>
     <span class="trace-note">仅显示最近 @PageSize 条记录</span>
 </div>
 
@@ -46,22 +48,15 @@ else if (logs is null || logs.Count == 0)
 else
 {
     <div class="eg-table-wrap" role="region" aria-label="路由追踪列表" tabindex="0">
-    <div class="eg-gtable trace-table">
-        <div class="eg-gthead">
-            <span>时间</span>
-            <span>API Key</span>
-            <span>模型 (别名 → 上游)</span>
-            <span>服务</span>
-            <span class="text-end">Tokens P/C</span>
-            <span class="text-end">延迟(ms)</span>
-            <span class="text-end">TTFB(ms)</span>
-            <span>状态</span>
-        </div>
-        @foreach (var l in logs)
-        {
-            <div class="eg-grow">
+    <AntDesign.Table DataSource="@(logs)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+        <ChildContent Context="l">
+            <AntDesign.ActionColumn Title="时间">
                 <span class="eg-mono-dim">@FormatTime(l.timestamp)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="API Key">
                 <span class="eg-mono-dim">@Dash(l.apiKey)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="模型 (别名 → 上游)">
                 <span class="eg-chain2">
                     <span class="eg-chain2-alias">@l.model</span>
                     @if (!string.IsNullOrEmpty(l.upstreamModel) && l.upstreamModel != l.model)
@@ -69,17 +64,28 @@ else
                         <span class="eg-chain2-up">↳ @l.upstreamModel</span>
                     }
                 </span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="服务">
                 <span class="eg-mono-dim">@Dash(l.service)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="Tokens P/C" Align="AntDesign.ColumnAlign.Right">
                 <span class="text-end eg-num">@UiFormat.N(l.promptTokens) / @UiFormat.N(l.completionTokens)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="延迟(ms)" Align="AntDesign.ColumnAlign.Right">
                 <span class="text-end eg-num">@UiFormat.N(l.latencyMs)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="TTFB(ms)" Align="AntDesign.ColumnAlign.Right">
                 <span class="text-end eg-num">@(l.ttftMs > 0 ? UiFormat.N(l.ttftMs) : "-")</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="状态">
                 <span>
-                    @if (l.success) { <span class="badge bg-success">成功</span> }
-                    else { <span class="badge bg-danger">@l.statusCode</span> }
+                    @if (l.success) { <AntDesign.Tag Color="@("green")">成功</AntDesign.Tag> }
+                    else { <AntDesign.Tag Color="@("red")">@l.statusCode</AntDesign.Tag> }
                 </span>
-            </div>
-        }
-    </div>
+            </AntDesign.ActionColumn>
+        </ChildContent>
+        <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+    </AntDesign.Table>
     </div>
 }
 
@@ -113,6 +119,7 @@ else
                 !batch.Any(l => string.Equals(l.Model, modelFilter, StringComparison.OrdinalIgnoreCase)))
                 return;
             await LoadAsync();
+            StateHasChanged();
         });
         Notifications.Subscribe(_circuitId, "new-log", _refreshCallback);
 
@@ -136,11 +143,6 @@ else
         }
     }
 
-    private Task OnModelChange(ChangeEventArgs e)
-    {
-        modelFilter = e.Value?.ToString() ?? "";
-        return LoadAsync();
-    }
 
     private async Task LoadAsync()
     {
@@ -150,7 +152,6 @@ else
         if (firstLoad)
         {
             loading = true;
-            StateHasChanged();
         }
         refreshing = true;
         loadError = false;
@@ -180,9 +181,6 @@ else
         _lastLoadAt = DateTime.UtcNow;
         loading = false;
         refreshing = false;
-        // Event-driven refreshes aren't DOM event handlers, so nothing renders
-        // automatically after the awaits — render the fresh rows explicitly.
-        StateHasChanged();
     }
 
     // ISO "yyyy-MM-ddTHH:mm:ss..." → HH:mm:ss

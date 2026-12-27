@@ -151,7 +151,7 @@ public sealed class UserService
 
                 var now = DateTime.UtcNow;
                 var nowStr = now.ToString("O");
-                var affected = await db.Database.ExecuteSqlInterpolatedAsync(
+                var affected = await db.Database.ExecuteSqlAsync(
                     $"UPDATE Users SET Balance = Balance + {amountCents}, UpdatedAt = {nowStr} WHERE Id = {userId} AND Balance + {amountCents} >= 0",
                     ct);
                 if (affected != 1)

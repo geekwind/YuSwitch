@@ -517,7 +517,7 @@ public sealed class BillingService
             }
             else
             {
-                var affected = await db.Database.ExecuteSqlInterpolatedAsync(
+                var affected = await db.Database.ExecuteSqlAsync(
                     $"UPDATE Users SET Balance = Balance - {cost}, TotalSpent = TotalSpent + {cost} WHERE Id = {uid} AND Enabled = 1 AND Status = 'active' AND Balance >= {cost}",
                     ct);
                 if (affected != 1)

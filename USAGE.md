@@ -169,7 +169,7 @@ YuSwitch --urls "http://localhost:9090" --Configuration:Path="config.json"
 ### Docker
 
 ```dockerfile
-FROM mcr.microsoft.com/dotnet/runtime:8.0
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY publish/YuSwitch .
 EXPOSE 5078
@@ -234,16 +234,16 @@ WantedBy=multi-user.target
 ### 从源码构建
 
 ```bash
-# 安装 .NET 8 SDK
+# 安装 .NET 10 SDK
 git clone https://github.com/geekwind/YuSwitch.git
 cd YuSwitch
 
-# 开发运行（多目标项目需指定框架：net8.0-windows 带桌面 GUI，net8.0 为 headless）
-dotnet run -f net8.0-windows
-dotnet run -f net8.0 -- --urls "http://localhost:5078"
+# 开发运行（多目标项目需指定框架：net10.0-windows 带桌面 GUI，net10.0 为 headless）
+dotnet run -f net10.0-windows
+dotnet run -f net10.0 -- --urls "http://localhost:5078"
 
-# 发布单文件（win-* 用 -f net8.0-windows，linux/osx 用 -f net8.0）
-dotnet publish -c Release -f net8.0-windows -r win-x64 --self-contained \
+# 发布单文件（win-* 用 -f net10.0-windows，linux/osx 用 -f net10.0）
+dotnet publish -c Release -f net10.0-windows -r win-x64 --self-contained \
   -p:PublishSingleFile=true \
   -p:IncludeNativeLibrariesForSelfExtract=true \
   -p:EnableCompressionInSingleFile=true \

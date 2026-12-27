@@ -18,7 +18,7 @@
         <RealtimeStatus />
         <div class="d-flex gap-2 align-items-center">
             <Switch @bind-Checked="autoRefresh" CheckedChildren="自动刷新" UnCheckedChildren="暂停刷新" />
-            <a class="btn btn-sm btn-outline-secondary" href="services">去配置服务</a>
+            <a class="console-link" href="services">去配置服务</a>
         </div>
     </div>
 </div>
@@ -39,49 +39,41 @@ else if (stats is not null)
     <!-- 核心指标条（紧凑单行，替代旧 Hero + 迷你卡片瀑布） -->
     <section class="eg-statbar" aria-label="核心指标">
         <div class="eg-statcell">
-            <div class="eg-statcell-label">总消耗 Tokens</div>
-            <div class="eg-statcell-value">@UiFormat.Tokens(stats.TotalTokens)</div>
+            <AntDesign.Statistic Title="总消耗 Tokens" Value="@UiFormat.Tokens(stats.TotalTokens)" />
             <div class="eg-statcell-sub">@UiFormat.N(stats.TotalTokens)</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">总请求</div>
-            <div class="eg-statcell-value">@UiFormat.N(stats.Total)</div>
+            <AntDesign.Statistic Title="总请求" Value="@UiFormat.N(stats.Total)" />
             <div class="eg-statcell-sub">
                 <span class="text-success">@UiFormat.N(stats.Success) 成功</span><span class="eg-sep"> / </span><span class="@(stats.Failed > 0 ? "text-danger" : "")">@UiFormat.N(stats.Failed) 失败</span>
             </div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">成功率</div>
-            <div class="eg-statcell-value @(stats.Failed > 0 ? "text-warning" : "text-success")">@SuccessRate</div>
+            <div class="eg-statcell-value @(stats.Failed > 0 ? "text-warning" : "text-success")"><AntDesign.Statistic Title="成功率" Value="@SuccessRate" /></div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">平均延迟</div>
-            <div class="eg-statcell-value">@UiFormat.N(stats.AvgLatencyMs)<small>ms</small></div>
+            <AntDesign.Statistic Title="平均延迟" Value="@UiFormat.N(stats.AvgLatencyMs)" Suffix="ms" />
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">输入 / 输出</div>
-            <div class="eg-statcell-value">@UiFormat.Tokens(stats.PromptTokens)<span class="eg-sep"> / </span>@UiFormat.Tokens(stats.CompletionTokens)</div>
+            <AntDesign.Statistic Title="输入 / 输出" Value="@($"{UiFormat.Tokens(stats.PromptTokens)} / {UiFormat.Tokens(stats.CompletionTokens)}")" />
             @if (stats.ReasoningTokens > 0)
             { <div class="eg-statcell-sub">推理 @UiFormat.Tokens(stats.ReasoningTokens)</div> }
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">缓存命中率</div>
-            <div class="eg-statcell-value">@CacheHitRate</div>
+            <AntDesign.Statistic Title="缓存命中率" Value="@CacheHitRate" />
             <div class="eg-statcell-sub">命中 @UiFormat.N(stats.CacheHitCount) · 读取 @UiFormat.Tokens(stats.CacheReadTokens)</div>
         </div>
     </section>
 
     <!-- 使用趋势（平滑面积图） -->
-    <div class="card mb-3">
-        <div class="card-header d-flex justify-content-between align-items-center">
-            <span>使用趋势</span>
+    <AntDesign.Card Class="mb-3">
+        <TitleTemplate><div class="console-card-heading"><span>使用趋势</span>
             <small class="text-muted">
                 <span class="eg-legend"><i style="background:var(--eg-chart-1)"></i>请求</span>
                 <span class="eg-legend"><i style="background:var(--eg-chart-2)"></i>Tokens</span>
                 <span class="eg-legend"><i style="background:var(--eg-chart-3)"></i>失败</span>
-            </small>
-        </div>
-        <div class="card-body">
+            </small></div></TitleTemplate>
+        <ChildContent>
             @if (hourly is null || hourly.All(h => h.Success + h.Failed == 0 && h.TotalTokens == 0))
             {
                 <div class="eg-empty" role="status"><strong>暂无请求数据</strong><span>调整时间范围或筛选条件后重试。</span></div>
@@ -120,15 +112,15 @@ else if (stats is not null)
                     }
                 </svg>
             }
-        </div>
-    </div>
+        </ChildContent>
+    </AntDesign.Card>
 
     <!-- 占比 + 明细 -->
     <div class="row g-3 mb-3">
         <div class="col-lg-6">
-            <div class="card h-100">
-                <div class="card-header">按模型</div>
-                <div class="card-body">
+            <AntDesign.Card Class="h-100">
+                <TitleTemplate>按模型</TitleTemplate>
+                <ChildContent>
                     @if (stats.ByModel.Count == 0)
                     {
                         <div class="eg-empty" role="status"><strong>暂无数据</strong><span>当前筛选条件没有可展示的记录。</span></div>
@@ -149,13 +141,13 @@ else if (stats is not null)
                             </div>
                         }
                     }
-                </div>
-            </div>
+                </ChildContent>
+            </AntDesign.Card>
         </div>
         <div class="col-lg-6">
-            <div class="card h-100">
-                <div class="card-header">按服务</div>
-                <div class="card-body">
+            <AntDesign.Card Class="h-100">
+                <TitleTemplate>按服务</TitleTemplate>
+                <ChildContent>
                     @if (stats.ByService.Count == 0)
                     {
                         <div class="eg-empty" role="status"><strong>暂无数据</strong><span>当前筛选条件没有可展示的记录。</span></div>
@@ -176,18 +168,18 @@ else if (stats is not null)
                             </div>
                         }
                     }
-                </div>
-            </div>
+                </ChildContent>
+            </AntDesign.Card>
         </div>
     </div>
 
     <!-- 服务实时状态 -->
-    <div class="card mb-3">
-        <div class="card-header">服务实时状态</div>
-        <div class="card-body">
+    <AntDesign.Card Class="mb-3">
+        <TitleTemplate>服务实时状态</TitleTemplate>
+        <ChildContent>
             <ServiceStateMonitor Enabled="@autoRefresh" />
-        </div>
-    </div>
+        </ChildContent>
+    </AntDesign.Card>
 }
 
 @code {
@@ -234,6 +226,7 @@ else if (stats is not null)
             if (autoRefresh && ShouldRefresh(context))
             {
                 await LoadAsync();
+                StateHasChanged();
             }
         });
 
@@ -297,7 +290,6 @@ else if (stats is not null)
         if (firstLoad)
         {
             loading = true;
-            StateHasChanged();
         }
         loadError = false;
         var qs = $"?hours={filter.Hours}&model={Uri.EscapeDataString(filter.Model)}" +
@@ -327,9 +319,6 @@ else if (stats is not null)
             }
         }
         loading = false;
-        // Event-driven refreshes aren't DOM event handlers, so nothing renders
-        // automatically after the awaits — render the fresh data explicitly.
-        StateHasChanged();
     }
 
     private void BuildSeries()

@@ -28,10 +28,10 @@
 @if (pendingNew > 0)
 {
     @* 新日志在视口之外时只计数，不挪动用户当前视图 *@
-    <button type="button" class="log-newbar" aria-label="查看最新的 @pendingNew 条日志" @onclick="ShowNewest">
+    <AntDesign.Button AriaLabel="@($"查看最新的 {pendingNew} 条日志")" OnClick="ShowNewest" Class="log-newbar">
         <span><strong>@pendingNew</strong> 条新日志</span>
         <span class="log-newbar-hint">点击查看最新</span>
-    </button>
+    </AntDesign.Button>
 }
 
 @if (loading)
@@ -52,23 +52,12 @@ else if (logs is null || logs.Count == 0)
 else
 {
     <div class="eg-table-wrap" role="region" aria-label="调用日志列表" tabindex="0">
-    <div class="eg-gtable log-table">
-        <div class="eg-gthead">
-            <span>时间</span>
-            <span>调用链路 (别名 → 真实模型)</span>
-            <span>服务</span>
-            <span>状态</span>
-            <span class="text-end">Tokens P/C·Σ</span>
-            <span>缓存</span>
-            <span class="text-end">延迟</span>
-            <span class="text-end">首字</span>
-            <span></span>
-        </div>
-        @foreach (var l in logs)
-        {
-            var expanded = expandedId == RowId(l);
-            <div class="eg-grow eg-grow-click @(expanded ? "open" : "")" @onclick="() => Toggle(l)">
+    <AntDesign.Table DataSource="@(logs)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content" RowKey="l => RowId(l)">
+        <ChildContent Context="l">
+            <AntDesign.ActionColumn Title="时间">
                 <span class="eg-mono-dim">@l.timestamp?.Substring(11, 8)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="调用链路 (别名 → 真实模型)">
                 <span class="eg-chain2">
                     <span class="eg-chain2-alias">@l.model</span>
                     @if (!string.IsNullOrEmpty(l.upstreamModel) && l.upstreamModel != l.model)
@@ -76,61 +65,70 @@ else
                         <span class="eg-chain2-up">↳ @l.upstreamModel</span>
                     }
                 </span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="服务">
                 <span class="eg-mono-dim">@l.service</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="状态">
                 <span>
-                    @if (l.success) { <span class="badge bg-success">✓</span> }
-                    else { <span class="badge bg-danger">@l.statusCode</span> }
+                    @if (l.success) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> }
+                    else { <AntDesign.Tag Color="@("red")">@l.statusCode</AntDesign.Tag> }
                 </span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="Tokens P/C·Σ" Align="AntDesign.ColumnAlign.Right">
                 <span class="text-end">
                     <span class="eg-tok">
                         <span>@UiFormat.N(l.promptTokens) / @UiFormat.N(l.completionTokens)</span>
                         <span class="eg-tok-total">Σ @UiFormat.N(l.totalTokens)</span>
                     </span>
                 </span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="缓存">
                 <span>
-                    @if (l.cacheHit) { <span class="badge bg-info">命中</span> }
-                    else if (l.cacheCreationTokens > 0 || l.cacheReadTokens > 0) { <span class="badge bg-secondary">缓存</span> }
+                    @if (l.cacheHit) { <AntDesign.Tag Color="@("blue")">命中</AntDesign.Tag> }
+                    else if (l.cacheCreationTokens > 0 || l.cacheReadTokens > 0) { <AntDesign.Tag Color="@("default")">缓存</AntDesign.Tag> }
                     else { <span class="text-muted">-</span> }
                 </span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="延迟" Align="AntDesign.ColumnAlign.Right">
                 <span class="text-end eg-mono-dim">@UiFormat.Sec(l.latencyMs)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="首字" Align="AntDesign.ColumnAlign.Right">
                 <span class="text-end eg-mono-dim" title="@(l.ttftMs > 0 ? "首字延迟(TTFT)" : (l.stream ? "流式但未记录到 TTFT" : "非流式请求,无首字延迟"))">@(l.ttftMs > 0 ? UiFormat.Sec(l.ttftMs) : "-")</span>
-                <span class="text-center text-muted log-caret">@(expanded ? "▾" : "▸")</span>
-            </div>
-            @if (expanded)
-            {
-                <div class="eg-logdetail2">
-                    <div class="eg-detail-grid">
-                        <div>
-                            <div class="eg-detail-label">Prompt</div>
-                            <div class="eg-detail-box">@l.promptPreview</div>
-                        </div>
-                        <div>
-                            <div class="eg-detail-label">Response</div>
-                            <div class="eg-detail-box">@l.responsePreview</div>
-                        </div>
+            </AntDesign.ActionColumn>
+        </ChildContent>
+        <ExpandTemplate Context="entry">
+            @{ var l = entry.Data; }
+            <div class="eg-logdetail2">
+                <div class="eg-detail-grid">
+                    <div>
+                        <div class="eg-detail-label">Prompt</div>
+                        <div class="eg-detail-box">@l.promptPreview</div>
                     </div>
-                    <div class="eg-detail-meta">
-                        <span><strong>Provider:</strong> @l.provider</span>
-                        @if (!string.IsNullOrEmpty(l.upstreamModel))
-                        { <span><strong>上游模型:</strong> @l.upstreamModel</span> }
-                        @if (l.reasoningTokens > 0)
-                        { <span><strong>推理 tokens:</strong> @UiFormat.N(l.reasoningTokens)</span> }
-                        @if (l.stream)
-                        { <span><strong>流式</strong></span> }
-                        @if (!string.IsNullOrEmpty(l.error))
-                        { <span class="text-danger"><strong>错误:</strong> @Trunc(l.error, 200)</span> }
+                    <div>
+                        <div class="eg-detail-label">Response</div>
+                        <div class="eg-detail-box">@l.responsePreview</div>
                     </div>
                 </div>
-            }
-        }
-    </div>
+                <div class="eg-detail-meta">
+                    <span><strong>Provider:</strong> @l.provider</span>
+                    @if (!string.IsNullOrEmpty(l.upstreamModel))
+                    { <span><strong>上游模型:</strong> @l.upstreamModel</span> }
+                    @if (l.reasoningTokens > 0)
+                    { <span><strong>推理 tokens:</strong> @UiFormat.N(l.reasoningTokens)</span> }
+                    @if (l.stream)
+                    { <span><strong>流式</strong></span> }
+                    @if (!string.IsNullOrEmpty(l.error))
+                    { <span class="text-danger"><strong>错误:</strong> @Trunc(l.error, 200)</span> }
+                </div>
+            </div>
+        </ExpandTemplate>
+        <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+    </AntDesign.Table>
     </div>
     <div class="d-flex justify-content-between align-items-center mt-2">
         <small class="text-muted">共 @total 条 · 第 @(page + 1)/@TotalPages 页</small>
-        <div class="btn-group">
-            <Button Size="ButtonSize.Small" Disabled="@(page == 0)" OnClick="PrevPage">上一页</Button>
-            <Button Size="ButtonSize.Small" Disabled="@(page + 1 >= TotalPages)" OnClick="NextPage">下一页</Button>
-        </div>
+        <Pagination Current="@(page + 1)" PageSize="@PageSize" Total="@total" ShowSizeChanger="false" OnChange="ChangePage" />
     </div>
 }
 
@@ -144,7 +142,6 @@ else
     private int page;
     private const int PageSize = 100;
     private int TotalPages => Math.Max(1, (total + PageSize - 1) / PageSize);
-    private string? expandedId;
     private int pendingNew;   // rows that arrived while this view shouldn't move
     private UsageFilterBar.FilterValues filter = new(24, "", "", "", "", "");
     private bool autoRefresh = true;
@@ -171,7 +168,11 @@ else
             {
                 // Legacy signal-only notification (no rows attached): fall back
                 // to a silent re-query.
-                if (ShouldRefresh(context)) await LoadAsync();
+                if (ShouldRefresh(context))
+                {
+                    await LoadAsync();
+                    StateHasChanged();
+                }
                 return;
             }
 
@@ -230,6 +231,7 @@ else
     /// </summary>
     private bool MatchesFilter(NewLogItem l)
     {
+        if (l.Timestamp < DateTime.Now.AddHours(-filter.Hours)) return false;
         if (!string.IsNullOrEmpty(filter.Model) && l.Model != filter.Model) return false;
         if (!string.IsNullOrEmpty(filter.Service) && l.Service != filter.Service) return false;
         if (!string.IsNullOrEmpty(filter.Provider) && l.Provider != filter.Provider) return false;
@@ -293,7 +295,6 @@ else
     {
         page = 0;
         pendingNew = 0;
-        expandedId = null;
         await LoadAsync();
         // The user asked to see the newest entries — put them in view instead of
         // leaving the viewport parked wherever it was.
@@ -340,7 +341,7 @@ else
 
     private async Task OnFilter(UsageFilterBar.FilterValues f)
     {
-        filter = f; expandedId = null; page = 0; pendingNew = 0; await LoadAsync();
+        filter = f; page = 0; pendingNew = 0; await LoadAsync();
         // Sync auto-refresh state to other tabs
         Notifications.BroadcastSync(_userKey, new Services.SyncEvent
         {
@@ -360,14 +361,13 @@ else
 
     private static string RowId(CallLog l) => $"{l.timestamp}|{l.model}|{l.latencyMs}|{l.totalTokens}";
 
-    private void Toggle(CallLog l)
-    {
-        var id = RowId(l);
-        expandedId = expandedId == id ? null : id;
-    }
 
-    private async Task PrevPage() { if (page > 0) { page--; expandedId = null; pendingNew = 0; await LoadAsync(); } }
-    private async Task NextPage() { if (page + 1 < TotalPages) { page++; expandedId = null; pendingNew = 0; await LoadAsync(); } }
+    private async Task ChangePage(PaginationEventArgs args)
+    {
+        page = Math.Clamp(args.Page - 1, 0, TotalPages - 1);
+        pendingNew = 0;
+        await LoadAsync();
+    }
 
     private async Task LoadAsync()
     {
@@ -377,11 +377,10 @@ else
         if (firstLoad)
         {
             loading = true;
-            StateHasChanged();
         }
         refreshing = true;
         loadError = false;
-        var qs = $"?limit={PageSize}&offset={page * PageSize}&model={Uri.EscapeDataString(filter.Model)}" +
+        var qs = $"?hours={filter.Hours}&limit={PageSize}&offset={page * PageSize}&model={Uri.EscapeDataString(filter.Model)}" +
                  $"&service={Uri.EscapeDataString(filter.Service)}&provider={Uri.EscapeDataString(filter.Provider)}" +
                  $"&status={filter.Status}&q={Uri.EscapeDataString(filter.Keyword)}";
         try
@@ -411,9 +410,6 @@ else
         }
         loading = false;
         refreshing = false;
-        // Event-driven refreshes aren't DOM event handlers, so nothing renders
-        // automatically after the awaits — render the fresh rows explicitly.
-        StateHasChanged();
     }
 
     private static string Trunc(string? s, int n) =>

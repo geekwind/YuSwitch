@@ -1,0 +1,15 @@
+{
+  "name": "yuswitch-public-ui",
+  "private": true,
+  "scripts": {
+    "build": "esbuild public.jsx --bundle --minify --legal-comments=linked --target=es2020 --outfile=../wwwroot/js/public.js"
+  },
+  "dependencies": {
+    "antd": "5.29.3",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

@@ -16,3 +16,5 @@ dist/
 .playwright-mcp/
 .gstack/
 mock_requests.jsonl
+Frontend/node_modules/
+.dotnet/

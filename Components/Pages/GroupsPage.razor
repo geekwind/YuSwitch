@@ -3,7 +3,6 @@
 @inject HttpClient Http
 @inject AppSettingsService Settings
 @inject ToastService Toasts
-@inject IJSRuntime JS
 @using YuSwitch.Services
 
 <PageTitle>分组与订阅</PageTitle>
@@ -16,10 +15,10 @@
         <p class="eg-sub">参考 sub2api 分组倍率、高峰时段倍率、上游利润风控与日/周/月滑动额度订阅套餐</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <div class="eg-segmented" role="tablist" aria-label="分组与订阅视图">
-            <button type="button" role="tab" aria-selected="@(tab == "groups")" class="btn @(tab == "groups" ? "on" : "")" @onclick='() => tab = "groups"'>分组与倍率</button>
-            <button type="button" role="tab" aria-selected="@(tab == "plans")" class="btn @(tab == "plans" ? "on" : "")" @onclick='() => tab = "plans"'>订阅套餐</button>
-        </div>
+        <AntDesign.Tabs @bind-ActiveKey="tab" Class="console-tabs" Animated="false">
+            <AntDesign.TabPane Key="groups"><TabTemplate>分组与倍率</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="plans"><TabTemplate>订阅套餐</TabTemplate></AntDesign.TabPane>
+        </AntDesign.Tabs>
         @if (tab == "groups")
         {
             <AntDesign.Button Type="ButtonType.Primary" Size="ButtonSize.Small" OnClick="OpenCreateGroup"><YuSwitch.Components.Shared.Icon Name="plus" Size="13" /> 新建分组</AntDesign.Button>
@@ -35,456 +34,400 @@
 {
     @if (groups is null)
     {
-        <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+        <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 加载中...</p>
     }
     else if (groups.Count == 0)
     {
-        <div class="alert alert-info">暂无分组。可创建按量折扣分组或订阅制分组，并在 API Key 中绑定使用。</div>
+        <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert">
+            <MessageTemplate>暂无分组。可创建按量折扣分组或订阅制分组，并在 API Key 中绑定使用。</MessageTemplate>
+        </AntDesign.Alert>
     }
     else
     {
-        <div class="card">
+        <AntDesign.Card Class="console-table-card">
             <div class="table-responsive">
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>分组名称</th>
-                            <th>模式</th>
-                            <th>倍率 / 高峰</th>
-                            <th>周期限额 (¥/日·周·月)</th>
-                            <th>利润风控</th>
-                            <th>RPM</th>
-                            <th>Keys / 订阅</th>
-                            <th>状态</th>
-                            <th class="text-end">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var g in groups)
-                        {
-                            <tr>
-                                <td>
-                                    <span class="eg-cell-primary eg-truncate" title="@g.Name" tabindex="0">@g.Name</span>
-                                    @if (g.IsExclusive) { <span class="badge bg-warning text-dark ms-1">专属</span> }
-                                    @if (!string.IsNullOrEmpty(g.Description))
-                                    { <span class="text-muted d-block eg-truncate" title="@g.Description" tabindex="0">@g.Description</span> }
-                                </td>
-                                <td>
-                                    @if (g.SubscriptionType == "subscription")
-                                    { <span class="badge bg-info">订阅套餐</span> }
-                                    else
-                                    { <span class="badge bg-secondary">按量余额</span> }
-                                </td>
-                                <td class="font-monospace">
-                                    @(g.RateMultiplier)x
-                                    @if (g.PeakRateEnabled)
-                                    { <small class="text-warning d-block">高峰 @g.PeakStart-@g.PeakEnd ×@g.PeakRateMultiplier</small> }
-                                </td>
-                                <td class="font-monospace small">
-                                    @(g.DailyLimitYuan is { } dl && dl > 0 ? $"¥{dl:0.##}" : "不限") /
-                                    @(g.WeeklyLimitYuan is { } wl && wl > 0 ? $"¥{wl:0.##}" : "不限") /
-                                    @(g.MonthlyLimitYuan is { } ml && ml > 0 ? $"¥{ml:0.##}" : "不限")
-                                </td>
-                                <td class="small">
-                                    @if (g.ProfitControlEnabled)
-                                    { <span class="badge bg-success">毛利 ≥ @((g.ProfitMinMargin * 100m).ToString("0.#"))%</span> }
-                                    else
-                                    { <span class="text-muted">关</span> }
-                                </td>
-                                <td class="font-monospace">@(g.RpmLimit > 0 ? g.RpmLimit.ToString() : "不限")</td>
-                                <td class="font-monospace">@g.ApiKeyCount / @g.ActiveSubCount</td>
-                                <td>@if (g.Enabled) { <span class="badge bg-success">启用</span> } else { <span class="badge bg-secondary">停用</span> }</td>
-                                <td class="text-end text-nowrap">
-                                    <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => OpenUserRates(g)">用户倍率</button>
-                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => OpenEditGroup(g)">编辑</button>
-                                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => DeleteGroup(g.Id)">删除</button>
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <AntDesign.Table DataSource="@(groups)" Size="AntDesign.TableSize.Small" PageSize="15" ScrollX="max-content">
+                    <ChildContent Context="g">
+                        <AntDesign.ActionColumn Title="分组名称">
+                            <span class="eg-cell-primary eg-truncate" title="@g.Name" tabindex="0">@g.Name</span>
+                            @if (g.IsExclusive) { <AntDesign.Tag Color="@("orange")">专属</AntDesign.Tag> }
+                            @if (!string.IsNullOrEmpty(g.Description))
+                            { <span class="text-muted d-block eg-truncate" title="@g.Description" tabindex="0">@g.Description</span> }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="模式">
+                            @if (g.SubscriptionType == "subscription")
+                            { <AntDesign.Tag Color="@("blue")">订阅套餐</AntDesign.Tag> }
+                            else
+                            { <AntDesign.Tag Color="@("default")">按量余额</AntDesign.Tag> }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="倍率 / 高峰">
+                            <div class="font-monospace">
+                                @(g.RateMultiplier)x
+                                @if (g.PeakRateEnabled)
+                                { <small class="text-warning d-block">高峰 @g.PeakStart-@g.PeakEnd ×@g.PeakRateMultiplier</small> }
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="周期限额 (¥/日·周·月)">
+                            <div class="font-monospace small">
+                                @(g.DailyLimitYuan is { } dl && dl > 0 ? $"¥{dl:0.##}" : "不限") /
+                                @(g.WeeklyLimitYuan is { } wl && wl > 0 ? $"¥{wl:0.##}" : "不限") /
+                                @(g.MonthlyLimitYuan is { } ml && ml > 0 ? $"¥{ml:0.##}" : "不限")
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="利润风控">
+                            <div class="small">
+                                @if (g.ProfitControlEnabled)
+                                { <AntDesign.Tag Color="@("green")">毛利 ≥ @((g.ProfitMinMargin * 100m).ToString("0.#"))%</AntDesign.Tag> }
+                                else
+                                { <span class="text-muted">关</span> }
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="RPM">
+                            <div class="font-monospace">
+                                @(g.RpmLimit > 0 ? g.RpmLimit.ToString() : "不限")
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="Keys / 订阅">
+                            <div class="font-monospace">
+                                @g.ApiKeyCount / @g.ActiveSubCount
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="状态">
+                            @if (g.Enabled) { <AntDesign.Tag Color="@("green")">启用</AntDesign.Tag> } else { <AntDesign.Tag Color="@("default")">停用</AntDesign.Tag> }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
+                            <div class="text-end text-nowrap">
+                                <AntDesign.Button OnClick="() => OpenUserRates(g)" Size="AntDesign.ButtonSize.Small" Class="me-1">用户倍率</AntDesign.Button>
+                                <AntDesign.Button OnClick="() => OpenEditGroup(g)" Size="AntDesign.ButtonSize.Small">编辑</AntDesign.Button>
+                                <AntDesign.Button OnClick="() => DeleteGroup(g.Id)" Danger="true" Size="AntDesign.ButtonSize.Small" Class="ms-2">删除</AntDesign.Button>
+                            </div>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             </div>
-        </div>
+        </AntDesign.Card>
     }
 }
 else
 {
     @if (plans is null)
     {
-        <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+        <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 加载中...</p>
     }
     else if (plans.Count == 0)
     {
-        <div class="alert alert-info">暂无订阅套餐。请先创建一个计费模式为「订阅套餐」的分组，再创建对应在售套餐。</div>
+        <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert">
+            <MessageTemplate>暂无订阅套餐。请先创建一个计费模式为「订阅套餐」的分组，再创建对应在售套餐。</MessageTemplate>
+        </AntDesign.Alert>
     }
     else
     {
-        <div class="card">
+        <AntDesign.Card Class="console-table-card">
             <div class="table-responsive">
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>套餐名称</th>
-                            <th>所属分组</th>
-                            <th>售价 (¥ / $)</th>
-                            <th>有效期</th>
-                            <th>周期限额 (日/周/月)</th>
-                            <th>在售</th>
-                            <th class="text-end">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var p in plans)
-                        {
-                            <tr>
-                                <td>
-                                    <span class="eg-cell-primary eg-truncate" title="@p.Name" tabindex="0">@p.Name</span>
-                                    @if (!string.IsNullOrEmpty(p.Description))
-                                    { <span class="text-muted d-block eg-truncate" title="@p.Description" tabindex="0">@p.Description</span> }
-                                </td>
-                                <td><span class="badge bg-secondary">@p.GroupName</span></td>
-                                <td class="font-monospace">
-                                    <strong>@UiFormat.Yuan(p.PriceCny)</strong>
-                                    <small class="text-muted ms-1">(@UiFormat.Usd(p.PriceCny, Settings.UsdToCnyRate))</small>
-                                </td>
-                                <td class="font-monospace">@p.ValidityDays 天</td>
-                                <td class="font-monospace small">
-                                    @(p.DailyLimitYuan is { } dl && dl > 0 ? $"¥{dl:0.##}" : "不限") /
-                                    @(p.WeeklyLimitYuan is { } wl && wl > 0 ? $"¥{wl:0.##}" : "不限") /
-                                    @(p.MonthlyLimitYuan is { } ml && ml > 0 ? $"¥{ml:0.##}" : "不限")
-                                </td>
-                                <td>@if (p.ForSale) { <span class="badge bg-success">上架</span> } else { <span class="badge bg-secondary">下架</span> }</td>
-                                <td class="text-end text-nowrap">
-                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => OpenEditPlan(p)">编辑</button>
-                                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => DeletePlan(p.Id)">删除</button>
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <AntDesign.Table DataSource="@(plans)" Size="AntDesign.TableSize.Small" PageSize="15" ScrollX="max-content">
+                    <ChildContent Context="p">
+                        <AntDesign.ActionColumn Title="套餐名称">
+                            <span class="eg-cell-primary eg-truncate" title="@p.Name" tabindex="0">@p.Name</span>
+                            @if (!string.IsNullOrEmpty(p.Description))
+                            { <span class="text-muted d-block eg-truncate" title="@p.Description" tabindex="0">@p.Description</span> }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="所属分组">
+                            <AntDesign.Tag Color="@("default")">@p.GroupName</AntDesign.Tag>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="售价 (¥ / $)">
+                            <div class="font-monospace">
+                                <strong>@UiFormat.Yuan(p.PriceCny)</strong>
+                                <small class="text-muted ms-1">(@UiFormat.Usd(p.PriceCny, Settings.UsdToCnyRate))</small>
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="有效期">
+                            <div class="font-monospace">
+                                @p.ValidityDays 天
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="周期限额 (日/周/月)">
+                            <div class="font-monospace small">
+                                @(p.DailyLimitYuan is { } dl && dl > 0 ? $"¥{dl:0.##}" : "不限") /
+                                @(p.WeeklyLimitYuan is { } wl && wl > 0 ? $"¥{wl:0.##}" : "不限") /
+                                @(p.MonthlyLimitYuan is { } ml && ml > 0 ? $"¥{ml:0.##}" : "不限")
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="在售">
+                            @if (p.ForSale) { <AntDesign.Tag Color="@("green")">上架</AntDesign.Tag> } else { <AntDesign.Tag Color="@("default")">下架</AntDesign.Tag> }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
+                            <div class="text-end text-nowrap">
+                                <AntDesign.Button OnClick="() => OpenEditPlan(p)" Size="AntDesign.ButtonSize.Small">编辑</AntDesign.Button>
+                                <AntDesign.Button OnClick="() => DeletePlan(p.Id)" Danger="true" Size="AntDesign.ButtonSize.Small" Class="ms-2">删除</AntDesign.Button>
+                            </div>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             </div>
-        </div>
+        </AntDesign.Card>
     }
 }
 
 @if (showGroupModal)
 {
-    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="groupModalTitle"
-         @ref="groupModalRef" @onkeydown="OnGroupModalKey" @onclick="OnGroupBackdropClick">
-        <div class="modal-dialog modal-lg modal-dialog-scrollable" @onclick:stopPropagation="true">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="groupModalTitle" data-dialog-title>@(editGroupId == 0 ? "新建分组" : $"编辑分组 #{editGroupId}")</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseGroupModal"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
+    <AntDesign.Modal Visible="true" Width="@(840d)" MaskClosable="false" Keyboard="true"
+                     Footer="@null" OnCancel="CloseGroupModal" MaxBodyHeight="calc(100dvh - 170px)">
+        <TitleTemplate>@(editGroupId == 0 ? "新建分组" : $"编辑分组 #{editGroupId}")</TitleTemplate>
+        <ChildContent>
+            <div class="row g-3 mb-3">
+                <div class="col-md-6">
+                    <label class="form-label" for="gName">分组名称<span class="eg-req">*</span></label>
+                    <AntDesign.Input Id="gName" Class="@(groupFieldErrors.ContainsKey("name") ? "is-invalid" : "")" aria-describedby="gNameError" aria-invalid="@(groupFieldErrors.ContainsKey("name"))" required="true" @bind-Value="gName" />
+                    @if (groupFieldErrors.TryGetValue("name", out var nErr)) { <div class="invalid-feedback d-block" id="gNameError">@nErr</div> }
                 </div>
-                <div class="modal-body">
-                    <div class="row g-3 mb-3">
-                        <div class="col-md-6">
-                            <label class="form-label" for="gName">分组名称<span class="eg-req">*</span></label>
-                            <input id="gName" class="form-control @(groupFieldErrors.ContainsKey("name") ? "is-invalid" : "")" aria-describedby="gNameError" aria-invalid="@(groupFieldErrors.ContainsKey("name"))" required @bind="gName" />
-                            @if (groupFieldErrors.TryGetValue("name", out var nErr)) { <div class="invalid-feedback d-block" id="gNameError">@nErr</div> }
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label" for="gSubType">计费模式</label>
-                            <select id="gSubType" class="form-select @(groupFieldErrors.ContainsKey("subscriptionType") ? "is-invalid" : "")" aria-describedby="gSubTypeError" aria-invalid="@(groupFieldErrors.ContainsKey("subscriptionType"))" @bind="gSubType">
-                                <option value="standard">standard（按量扣除余额）</option>
-                                <option value="subscription">subscription（订阅制滑动窗口额度）</option>
-                            </select>
-                            @if (groupFieldErrors.TryGetValue("subscriptionType", out var stErr)) { <div class="invalid-feedback d-block" id="gSubTypeError">@stErr</div> }
-                        </div>
-                        <div class="col-12">
-                            <label class="form-label" for="gDesc">说明</label>
-                            <input id="gDesc" class="form-control" @bind="gDesc" placeholder="例如 企业标准版 / 包月高速通道" />
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label" for="gRate">默认倍率 (RateMultiplier)</label>
-                            <input id="gRate" class="form-control @(groupFieldErrors.ContainsKey("rateMultiplier") ? "is-invalid" : "")" aria-describedby="gRateError" aria-invalid="@(groupFieldErrors.ContainsKey("rateMultiplier"))" type="number" step="0.01" min="0" @bind="gRate" />
-                            @if (groupFieldErrors.TryGetValue("rateMultiplier", out var rateErr)) { <div class="invalid-feedback d-block" id="gRateError">@rateErr</div> }
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label" for="gRpm">分组 RPM 限流 (0=不限)</label>
-                            <input id="gRpm" class="form-control" type="number" min="0" @bind="gRpm" />
-                        </div>
-                        <div class="col-md-4 d-flex align-items-end gap-3 pb-1">
-                            <div class="form-check">
-                                <InputCheckbox id="gEn" @bind-Value="gEnabled" />
-                                <label class="form-check-label" for="gEn">启用</label>
-                            </div>
-                            <div class="form-check">
-                                <InputCheckbox id="gExcl" @bind-Value="gExclusive" />
-                                <label class="form-check-label" for="gExcl">专属分组</label>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="border rounded p-3 mb-3">
-                        <div class="form-check mb-2">
-                            <InputCheckbox id="gPeakEn" @bind-Value="gPeakEnabled" />
-                            <label class="form-check-label fw-semibold" for="gPeakEn">启用高峰时段叠加倍率（本地时间 [开始, 结束) 乘入分组倍率）</label>
-                        </div>
-                        @if (gPeakEnabled)
-                        {
-                            <div class="row g-2">
-                                <div class="col-md-4">
-                                    <label class="form-label small" for="gPeakStart">开始时间 (HH:mm)</label>
-                                    <input id="gPeakStart" class="form-control form-control-sm" placeholder="14:00" @bind="gPeakStart" />
-                                </div>
-                                <div class="col-md-4">
-                                    <label class="form-label small" for="gPeakEnd">结束时间 (HH:mm)</label>
-                                    <input id="gPeakEnd" class="form-control form-control-sm" placeholder="22:00" @bind="gPeakEnd" />
-                                </div>
-                                <div class="col-md-4">
-                                    <label class="form-label small" for="gPeakRate">高峰叠加倍率</label>
-                                    <input id="gPeakRate" class="form-control form-control-sm" type="number" step="0.05" min="0" @bind="gPeakRate" />
-                                </div>
-                            </div>
-                        }
-                    </div>
-
-                    @if (gSubType == "subscription")
-                    {
-                        <div class="border rounded p-3 mb-3">
-                            <div class="fw-semibold mb-2">订阅周期消费限额（人民币元，留空=不限）</div>
-                            <div class="row g-2">
-                                <div class="col-md-3">
-                                    <label class="form-label small" for="gDailyYuan">日限额 (¥)</label>
-                                    <input id="gDailyYuan" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="gDailyYuan" />
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small" for="gWeeklyYuan">周限额 (¥)</label>
-                                    <input id="gWeeklyYuan" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="gWeeklyYuan" />
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small" for="gMonthlyYuan">月限额 (¥)</label>
-                                    <input id="gMonthlyYuan" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="gMonthlyYuan" />
-                                </div>
-                                <div class="col-md-3">
-                                    <label class="form-label small" for="gValidDays">默认天数</label>
-                                    <input id="gValidDays" class="form-control form-control-sm" type="number" min="1" @bind="gValidDays" />
-                                </div>
-                            </div>
-                        </div>
-                    }
-
-                    <div class="border rounded p-3 mb-3">
-                        <div class="form-check mb-2">
-                            <InputCheckbox id="gProfEn" @bind-Value="gProfitEnabled" />
-                            <label class="form-check-label fw-semibold" for="gProfEn">启用毛利率风控（仅允许上游成本倍率 ≤ 下游倍率 × (1 - 毛利率 - 缓冲)）</label>
-                        </div>
-                        @if (gProfitEnabled)
-                        {
-                            <div class="row g-2">
-                                <div class="col-md-6">
-                                    <label class="form-label small" for="gProfitMargin">最低毛利率 (小数，如 0.20 = 20%)</label>
-                                    <input id="gProfitMargin" class="form-control form-control-sm" type="number" step="0.01" min="0" max="0.99" aria-describedby="gProfitMarginError" aria-invalid="@(groupFieldErrors.ContainsKey("profitMinMargin"))" @bind="gProfitMargin" />
-                                    @if (groupFieldErrors.TryGetValue("profitMinMargin", out var pmErr)) { <div class="invalid-feedback d-block" id="gProfitMarginError">@pmErr</div> }
-                                </div>
-                                <div class="col-md-6">
-                                    <label class="form-label small" for="gProfitBuffer">安全缓冲 (小数，如 0.05 = 5%)</label>
-                                    <input id="gProfitBuffer" class="form-control form-control-sm" type="number" step="0.01" min="0" max="0.99" aria-describedby="gProfitBufferError" aria-invalid="@(groupFieldErrors.ContainsKey("profitSafetyBuffer"))" @bind="gProfitBuffer" />
-                                    @if (groupFieldErrors.TryGetValue("profitSafetyBuffer", out var pbErr)) { <div class="invalid-feedback d-block" id="gProfitBufferError">@pbErr</div> }
-                                </div>
-                            </div>
-                        }
-                    </div>
-
-                    <div class="border rounded p-3">
-                        <div class="fw-semibold mb-1">允许使用的服务商（全不选 = 全部允许）</div>
-                        <div class="d-flex gap-3 flex-wrap mt-2">
-                            @foreach (var s in allServices)
-                            {
-                                <label class="form-check-label small">
-                                    <input type="checkbox" class="form-check-input me-1"
-                                           checked="@gSelectedServices.Contains(s.Id)"
-                                           @onchange="e => ToggleServiceScope(s.Id, (bool)e.Value!)" />
-                                    @s.Name (@(s.CostMultiplier)x成本)
-                                </label>
-                            }
-                        </div>
-                    </div>
+                <div class="col-md-6">
+                    <label class="form-label" for="gSubType_list">计费模式</label>
+                    <AntDesign.Select TItemValue="string" TItem="string" Id="gSubType" Class="@(groupFieldErrors.ContainsKey("subscriptionType") ? "is-invalid" : "")" aria-describedby="gSubTypeError" aria-invalid="@(groupFieldErrors.ContainsKey("subscriptionType"))" @bind-Value="gSubType">
+                        <SelectOptions>
+                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("standard")" Label="standard（按量扣除余额）" />
+                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("subscription")" Label="subscription（订阅制滑动窗口额度）" />
+                        </SelectOptions>
+                    </AntDesign.Select>
+                    @if (groupFieldErrors.TryGetValue("subscriptionType", out var stErr)) { <div class="invalid-feedback d-block" id="gSubTypeError">@stErr</div> }
                 </div>
-                <div class="modal-footer">
-                    <button class="btn btn-secondary" @onclick="CloseGroupModal">取消</button>
-                    <button class="btn btn-primary" disabled="@saving" @onclick="SaveGroup">保存</button>
+                <div class="col-12">
+                    <label class="form-label" for="gDesc">说明</label>
+                    <AntDesign.Input Id="gDesc" @bind-Value="gDesc" Placeholder="例如 企业标准版 / 包月高速通道" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" for="gRate_input">默认倍率 (RateMultiplier)</label>
+                    <AntDesign.InputNumber Id="gRate" Class="@(groupFieldErrors.ContainsKey("rateMultiplier") ? "is-invalid" : "")" aria-describedby="gRateError" aria-invalid="@(groupFieldErrors.ContainsKey("rateMultiplier"))" Step="@(0.01m)" Min="0" @bind-Value="gRate" />
+                    @if (groupFieldErrors.TryGetValue("rateMultiplier", out var rateErr)) { <div class="invalid-feedback d-block" id="gRateError">@rateErr</div> }
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" for="gRpm_input">分组 RPM 限流 (0=不限)</label>
+                    <AntDesign.InputNumber Id="gRpm" Min="0" @bind-Value="gRpm" />
+                </div>
+                <div class="col-md-4 d-flex align-items-end gap-3 pb-1">
+                    <div class="form-check">
+                        <label class="form-check-label console-switch-label">
+                            <AntDesign.Switch @bind-Checked="gEnabled" />
+                            <span>启用</span>
+                        </label>
+                    </div>
+                    <div class="form-check">
+                        <label class="form-check-label console-switch-label">
+                            <AntDesign.Switch @bind-Checked="gExclusive" />
+                            <span>专属分组</span>
+                        </label>
+                    </div>
                 </div>
             </div>
-        </div>
-    </div>
+
+            <div class="border rounded p-3 mb-3">
+                <div class="form-check mb-2">
+                    <label class="form-check-label fw-semibold console-switch-label">
+                        <AntDesign.Switch @bind-Checked="gPeakEnabled" />
+                        <span>启用高峰时段叠加倍率（本地时间 [开始, 结束) 乘入分组倍率）</span>
+                    </label>
+                </div>
+                @if (gPeakEnabled)
+                {
+                    <div class="row g-2">
+                        <div class="col-md-4">
+                            <label class="form-label small" for="gPeakStart">开始时间 (HH:mm)</label>
+                            <AntDesign.Input Id="gPeakStart" Placeholder="14:00" @bind-Value="gPeakStart" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small" for="gPeakEnd">结束时间 (HH:mm)</label>
+                            <AntDesign.Input Id="gPeakEnd" Placeholder="22:00" @bind-Value="gPeakEnd" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small" for="gPeakRate_input">高峰叠加倍率</label>
+                            <AntDesign.InputNumber Id="gPeakRate" Step="@(0.05m)" Min="0" @bind-Value="gPeakRate" />
+                        </div>
+                    </div>
+                }
+            </div>
+
+            @if (gSubType == "subscription")
+            {
+                <div class="border rounded p-3 mb-3">
+                    <div class="fw-semibold mb-2">订阅周期消费限额（人民币元，留空=不限）</div>
+                    <div class="row g-2">
+                        <div class="col-md-3">
+                            <label class="form-label small" for="gDailyYuan_input">日限额 (¥)</label>
+                            <AntDesign.InputNumber Id="gDailyYuan" Step="@(0.01m)" Min="0" @bind-Value="gDailyYuan" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small" for="gWeeklyYuan_input">周限额 (¥)</label>
+                            <AntDesign.InputNumber Id="gWeeklyYuan" Step="@(0.01m)" Min="0" @bind-Value="gWeeklyYuan" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small" for="gMonthlyYuan_input">月限额 (¥)</label>
+                            <AntDesign.InputNumber Id="gMonthlyYuan" Step="@(0.01m)" Min="0" @bind-Value="gMonthlyYuan" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small" for="gValidDays_input">默认天数</label>
+                            <AntDesign.InputNumber Id="gValidDays" Min="1" @bind-Value="gValidDays" />
+                        </div>
+                    </div>
+                </div>
+            }
+
+            <div class="border rounded p-3 mb-3">
+                <div class="form-check mb-2">
+                    <label class="form-check-label fw-semibold console-switch-label">
+                        <AntDesign.Switch @bind-Checked="gProfitEnabled" />
+                        <span>启用毛利率风控（仅允许上游成本倍率 ≤ 下游倍率 × (1 - 毛利率 - 缓冲)）</span>
+                    </label>
+                </div>
+                @if (gProfitEnabled)
+                {
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label class="form-label small" for="gProfitMargin_input">最低毛利率 (小数，如 0.20 = 20%)</label>
+                            <AntDesign.InputNumber Id="gProfitMargin" Step="@(0.01m)" Min="0" Max="@(0.99m)" aria-describedby="gProfitMarginError" aria-invalid="@(groupFieldErrors.ContainsKey("profitMinMargin"))" @bind-Value="gProfitMargin" />
+                            @if (groupFieldErrors.TryGetValue("profitMinMargin", out var pmErr)) { <div class="invalid-feedback d-block" id="gProfitMarginError">@pmErr</div> }
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small" for="gProfitBuffer_input">安全缓冲 (小数，如 0.05 = 5%)</label>
+                            <AntDesign.InputNumber Id="gProfitBuffer" Step="@(0.01m)" Min="0" Max="@(0.99m)" aria-describedby="gProfitBufferError" aria-invalid="@(groupFieldErrors.ContainsKey("profitSafetyBuffer"))" @bind-Value="gProfitBuffer" />
+                            @if (groupFieldErrors.TryGetValue("profitSafetyBuffer", out var pbErr)) { <div class="invalid-feedback d-block" id="gProfitBufferError">@pbErr</div> }
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="border rounded p-3">
+                <div class="fw-semibold mb-1">允许使用的服务商（全不选 = 全部允许）</div>
+                <div class="d-flex gap-3 flex-wrap mt-2">
+                    @foreach (var s in allServices)
+                    {
+                        <label class="form-check-label small">
+                            <AntDesign.Checkbox Checked="@gSelectedServices.Contains(s.Id)" CheckedChanged="value => ToggleServiceScope(s.Id, value)" />
+                            @s.Name (@(s.CostMultiplier)x成本)
+                        </label>
+                    }
+                </div>
+            </div>
+            <div class="console-modal-actions">
+                <AntDesign.Button OnClick="CloseGroupModal">取消</AntDesign.Button>
+                <AntDesign.Button Disabled="@saving" OnClick="SaveGroup" Type="AntDesign.ButtonType.Primary">保存</AntDesign.Button>
+            </div>
+        </ChildContent>
+    </AntDesign.Modal>
 }
 
 @if (showPlanModal)
 {
-    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="planModalTitle"
-         @ref="planModalRef" @onkeydown="OnPlanModalKey" @onclick="OnPlanBackdropClick">
-        <div class="modal-dialog" @onclick:stopPropagation="true">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="planModalTitle" data-dialog-title>@(editPlanId == 0 ? "新建订阅套餐" : $"编辑套餐 #{editPlanId}")</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="ClosePlanModal"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
+    <AntDesign.Modal Visible="true" Width="@(540d)" MaskClosable="false" Keyboard="true"
+                     Footer="@null" OnCancel="ClosePlanModal" MaxBodyHeight="calc(100dvh - 170px)">
+        <TitleTemplate>@(editPlanId == 0 ? "新建订阅套餐" : $"编辑套餐 #{editPlanId}")</TitleTemplate>
+        <ChildContent>
+            <div class="mb-3">
+                <label class="form-label" for="pGroupId_list">绑定订阅分组<span class="eg-req">*</span></label>
+                <AntDesign.Select TItemValue="int" TItem="int" Id="pGroupId" Class="@(planFieldErrors.ContainsKey("groupId") ? "is-invalid" : "")" aria-describedby="pGroupIdError" aria-invalid="@(planFieldErrors.ContainsKey("groupId"))" required="true" @bind-Value="pGroupId">
+                    <SelectOptions>
+                        <AntDesign.SelectOption TItemValue="int" TItem="int" Value="0" Label="请选择订阅类型分组" />
+                        @foreach (var g in (groups ?? new()).Where(x => x.SubscriptionType == "subscription"))
+                        {
+                            <AntDesign.SelectOption TItemValue="int" TItem="int" Value="@g.Id" Label="@g.Name" />
+                        }
+                    </SelectOptions>
+                </AntDesign.Select>
+                @if (planFieldErrors.TryGetValue("groupId", out var pgErr)) { <div class="invalid-feedback d-block" id="pGroupIdError">@pgErr</div> }
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="pName">套餐名称<span class="eg-req">*</span></label>
+                <AntDesign.Input Id="pName" Class="@(planFieldErrors.ContainsKey("name") ? "is-invalid" : "")" aria-describedby="pNameError" aria-invalid="@(planFieldErrors.ContainsKey("name"))" required="true" @bind-Value="pName" Placeholder="例如 Claude Pro 月卡" />
+                @if (planFieldErrors.TryGetValue("name", out var pnErr)) { <div class="invalid-feedback d-block" id="pNameError">@pnErr</div> }
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="pDesc">说明</label>
+                <AntDesign.Input Id="pDesc" @bind-Value="pDesc" />
+            </div>
+            <div class="row g-2 mb-3">
+                <div class="col-6">
+                    <label class="form-label" for="pPriceYuan_input">售价 (人民币 ¥)</label>
+                    <AntDesign.InputNumber Id="pPriceYuan" Class="@(planFieldErrors.ContainsKey("priceYuan") ? "is-invalid" : "")" aria-describedby="pPriceYuanError" aria-invalid="@(planFieldErrors.ContainsKey("priceYuan"))" Step="@(0.01m)" Min="0" @bind-Value="pPriceYuan" />
+                    @if (planFieldErrors.TryGetValue("priceYuan", out var ppErr)) { <div class="invalid-feedback d-block" id="pPriceYuanError">@ppErr</div> }
+                    else { <small class="text-muted" id="pPriceYuanHint">约 $@((pPriceYuan / Settings.UsdToCnyRate).ToString("0.00")) USD</small> }
                 </div>
-                <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label" for="pGroupId">绑定订阅分组<span class="eg-req">*</span></label>
-                        <select id="pGroupId" class="form-select @(planFieldErrors.ContainsKey("groupId") ? "is-invalid" : "")" aria-describedby="pGroupIdError" aria-invalid="@(planFieldErrors.ContainsKey("groupId"))" required @bind="pGroupId">
-                            <option value="0">请选择订阅类型分组</option>
-                            @foreach (var g in (groups ?? new()).Where(x => x.SubscriptionType == "subscription"))
-                            {
-                                <option value="@g.Id">@g.Name</option>
-                            }
-                        </select>
-                        @if (planFieldErrors.TryGetValue("groupId", out var pgErr)) { <div class="invalid-feedback d-block" id="pGroupIdError">@pgErr</div> }
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="pName">套餐名称<span class="eg-req">*</span></label>
-                        <input id="pName" class="form-control @(planFieldErrors.ContainsKey("name") ? "is-invalid" : "")" aria-describedby="pNameError" aria-invalid="@(planFieldErrors.ContainsKey("name"))" required @bind="pName" placeholder="例如 Claude Pro 月卡" />
-                        @if (planFieldErrors.TryGetValue("name", out var pnErr)) { <div class="invalid-feedback d-block" id="pNameError">@pnErr</div> }
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="pDesc">说明</label>
-                        <input id="pDesc" class="form-control" @bind="pDesc" />
-                    </div>
-                    <div class="row g-2 mb-3">
-                        <div class="col-6">
-                            <label class="form-label" for="pPriceYuan">售价 (人民币 ¥)</label>
-                            <input id="pPriceYuan" class="form-control @(planFieldErrors.ContainsKey("priceYuan") ? "is-invalid" : "")" aria-describedby="pPriceYuanError" aria-invalid="@(planFieldErrors.ContainsKey("priceYuan"))" type="number" step="0.01" min="0" @bind="pPriceYuan" />
-                            @if (planFieldErrors.TryGetValue("priceYuan", out var ppErr)) { <div class="invalid-feedback d-block" id="pPriceYuanError">@ppErr</div> }
-                            else { <small class="text-muted" id="pPriceYuanHint">约 $@((pPriceYuan / Settings.UsdToCnyRate).ToString("0.00")) USD</small> }
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label" for="pDays">有效天数</label>
-                            <input id="pDays" class="form-control" type="number" min="1" @bind="pDays" />
-                        </div>
-                    </div>
-                    <div class="form-check">
-                        <InputCheckbox id="pSale" @bind-Value="pForSale" />
-                        <label class="form-check-label" for="pSale">上架销售（用户门户可见并可用余额购买）</label>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button class="btn btn-secondary" @onclick="ClosePlanModal">取消</button>
-                    <button class="btn btn-primary" disabled="@saving" @onclick="SavePlan">保存</button>
+                <div class="col-6">
+                    <label class="form-label" for="pDays_input">有效天数</label>
+                    <AntDesign.InputNumber Id="pDays" Min="1" @bind-Value="pDays" />
                 </div>
             </div>
-        </div>
-    </div>
+            <div class="form-check">
+                <label class="form-check-label console-switch-label">
+                    <AntDesign.Switch @bind-Checked="pForSale" />
+                    <span>上架销售（用户门户可见并可用余额购买）</span>
+                </label>
+            </div>
+            <div class="console-modal-actions">
+                <AntDesign.Button OnClick="ClosePlanModal">取消</AntDesign.Button>
+                <AntDesign.Button Disabled="@saving" OnClick="SavePlan" Type="AntDesign.ButtonType.Primary">保存</AntDesign.Button>
+            </div>
+        </ChildContent>
+    </AntDesign.Modal>
 }
 
 @if (showRatesModal && ratesGroup is not null)
 {
-    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="ratesModalTitle"
-         @ref="ratesModalRef" @onkeydown="OnRatesModalKey" @onclick="OnRatesBackdropClick">
-        <div class="modal-dialog modal-lg" @onclick:stopPropagation="true">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="ratesModalTitle" data-dialog-title>用户专属倍率 — @ratesGroup.Name (默认 @(ratesGroup.RateMultiplier)x)</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseRatesModal"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
+    <AntDesign.Modal Visible="true" Width="@(840d)" MaskClosable="false" Keyboard="true"
+                     Footer="@null" OnCancel="CloseRatesModal" MaxBodyHeight="calc(100dvh - 170px)">
+        <TitleTemplate>用户专属倍率 — @ratesGroup.Name (默认 @(ratesGroup.RateMultiplier)x)</TitleTemplate>
+        <ChildContent>
+            <div class="row g-2 mb-3 align-items-end">
+                <div class="col-md-6">
+                    <label class="form-label small" for="rateUserId_list">选择用户<span class="eg-req">*</span></label>
+                    <AntDesign.Select TItemValue="int" TItem="int" Id="rateUserId" Class="@(rateFieldErrors.ContainsKey("userId") ? "is-invalid" : "")" aria-describedby="rateUserIdError" aria-invalid="@(rateFieldErrors.ContainsKey("userId"))" required="true" @bind-Value="rateUserId">
+                        <SelectOptions>
+                            <AntDesign.SelectOption TItemValue="int" TItem="int" Value="0" Label="请选择用户" />
+                            @foreach (var u in allUsers)
+                            { <AntDesign.SelectOption TItemValue="int" TItem="int" Value="@u.Id" Label="@($"#{u.Id} · {u.Email}")" /> }
+                        </SelectOptions>
+                    </AntDesign.Select>
+                    @if (rateFieldErrors.TryGetValue("userId", out var ruErr)) { <div class="invalid-feedback d-block" id="rateUserIdError">@ruErr</div> }
                 </div>
-                <div class="modal-body">
-                    <div class="row g-2 mb-3 align-items-end">
-                        <div class="col-md-6">
-                            <label class="form-label small" for="rateUserId">选择用户<span class="eg-req">*</span></label>
-                            <select id="rateUserId" class="form-select form-select-sm @(rateFieldErrors.ContainsKey("userId") ? "is-invalid" : "")" aria-describedby="rateUserIdError" aria-invalid="@(rateFieldErrors.ContainsKey("userId"))" required @bind="rateUserId">
-                                <option value="0">请选择用户</option>
-                                @foreach (var u in allUsers)
-                                { <option value="@u.Id">#@u.Id · @u.Email</option> }
-                            </select>
-                            @if (rateFieldErrors.TryGetValue("userId", out var ruErr)) { <div class="invalid-feedback d-block" id="rateUserIdError">@ruErr</div> }
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label small" for="rateValue">专属倍率</label>
-                            <input id="rateValue" class="form-control form-control-sm @(rateFieldErrors.ContainsKey("rateMultiplier") ? "is-invalid" : "")" aria-describedby="rateValueError" aria-invalid="@(rateFieldErrors.ContainsKey("rateMultiplier"))" type="number" step="0.05" min="0" @bind="rateValue" />
-                            @if (rateFieldErrors.TryGetValue("rateMultiplier", out var rvErr)) { <div class="invalid-feedback d-block" id="rateValueError">@rvErr</div> }
-                        </div>
-                        <div class="col-md-2">
-                            <button class="btn btn-sm btn-primary w-100" disabled="@saving" @onclick="SaveUserRate">设置</button>
-                        </div>
-                    </div>
-                    <table class="table table-sm">
-                        <thead><tr><th>用户</th><th>专属倍率</th><th class="text-end">操作</th></tr></thead>
-                        <tbody>
-                            @foreach (var r in userRates)
-                            {
-                                <tr>
-                                    <td>@r.UserEmail</td>
-                                    <td class="font-monospace">@(r.RateMultiplier)x</td>
-                                    <td class="text-end text-nowrap">
-                                        <button class="btn btn-sm btn-outline-danger" @onclick="() => RemoveUserRate(r.UserId)">移除</button>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
+                <div class="col-md-4">
+                    <label class="form-label small" for="rateValue_input">专属倍率</label>
+                    <AntDesign.InputNumber Id="rateValue" Class="@(rateFieldErrors.ContainsKey("rateMultiplier") ? "is-invalid" : "")" aria-describedby="rateValueError" aria-invalid="@(rateFieldErrors.ContainsKey("rateMultiplier"))" Step="@(0.05m)" Min="0" @bind-Value="rateValue" />
+                    @if (rateFieldErrors.TryGetValue("rateMultiplier", out var rvErr)) { <div class="invalid-feedback d-block" id="rateValueError">@rvErr</div> }
                 </div>
-                <div class="modal-footer">
-                    <button class="btn btn-secondary" @onclick="CloseRatesModal">关闭</button>
+                <div class="col-md-2">
+                    <AntDesign.Button Disabled="@saving" OnClick="SaveUserRate" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="w-100">设置</AntDesign.Button>
                 </div>
             </div>
-        </div>
-    </div>
+            <AntDesign.Table DataSource="@(userRates)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                <ChildContent Context="r">
+                    <AntDesign.ActionColumn Title="用户">
+                        @r.UserEmail
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="专属倍率">
+                        <div class="font-monospace">
+                            @(r.RateMultiplier)x
+                        </div>
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
+                        <div class="text-end text-nowrap">
+                            <AntDesign.Button OnClick="() => RemoveUserRate(r.UserId)" Danger="true" Size="AntDesign.ButtonSize.Small">移除</AntDesign.Button>
+                        </div>
+                    </AntDesign.ActionColumn>
+                </ChildContent>
+                <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+            </AntDesign.Table>
+            <div class="console-modal-actions">
+                <AntDesign.Button OnClick="CloseRatesModal">关闭</AntDesign.Button>
+            </div>
+        </ChildContent>
+    </AntDesign.Modal>
 }
 
 @code {
     private string tab = "groups";
 
-    // --- 对话框辅助：焦点移入/移出、Esc 与遮罩关闭 ---
-    private ElementReference groupModalRef, planModalRef, ratesModalRef;
-
-    // ElementReference 只有在组件渲染完成后才会被填充，所以在 Open* 里直接调用 egDialogOpen
-    // 会拿到尚未解析的引用而静默失效。这里先记下待聚焦的对话框，渲染完成后再把焦点移入。
-    private string? pendingDialog;   // key of the dialog to focus once it has rendered
-
-    // 渲染完成后才能拿到有效的元素引用；这里按待聚焦的弹窗取对应引用。
-    private ElementReference DialogRef(string key) => key switch
-    {
-        "group" => groupModalRef, "plan" => planModalRef, _ => ratesModalRef,
-    };
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (pendingDialog is { } root)
-        {
-            pendingDialog = null;   // 先清空，避免渲染异常时反复重试
-            try { await JS.InvokeVoidAsync("egDialogOpen", DialogRef(root)); }
-            catch (JSException) { }
-            catch (JSDisconnectedException) { }
-        }
-    }
-
-    private async Task DialogClose()
-    {
-        try { await JS.InvokeVoidAsync("egDialogClose"); }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-    }
-
-    private Task OnGroupModalKey(KeyboardEventArgs e) => OnDialogKey(e, groupModalRef, CloseGroupModal);
-    private Task OnPlanModalKey(KeyboardEventArgs e) => OnDialogKey(e, planModalRef, ClosePlanModal);
-    private Task OnRatesModalKey(KeyboardEventArgs e) => OnDialogKey(e, ratesModalRef, CloseRatesModal);
-
-    // Esc 关闭；Tab 交给 eg.js 在对话框内循环，避免焦点跑到遮罩后面的页面上。
-    private Task OnDialogKey(KeyboardEventArgs e, ElementReference root, Func<Task> close)
-    {
-        if (e.Key == "Escape") return close();
-        if (e.Key == "Tab") return TrapTab(root, e.ShiftKey);
-        return Task.CompletedTask;
-    }
-
-    private async Task TrapTab(ElementReference root, bool shiftKey)
-    {
-        try { await JS.InvokeVoidAsync("egDialogTrap", root, new { shiftKey }); }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-    }
-
-    // 背景点击：根节点绑定关闭；对话框容器用 @onclick:stopPropagation 吞掉内部点击。
-    private Task OnGroupBackdropClick() => CloseGroupModal();
-    private Task OnPlanBackdropClick() => ClosePlanModal();
-    private Task OnRatesBackdropClick() => CloseRatesModal();
-
-    // 正在提交时不允许关闭，避免丢弃正在保存的表单。
-    private async Task CloseGroupModal() { if (saving) return; showGroupModal = false; await DialogClose(); }
-    private async Task ClosePlanModal() { if (saving) return; showPlanModal = false; await DialogClose(); }
-    private async Task CloseRatesModal() { if (saving) return; showRatesModal = false; await DialogClose(); }
+    private void CloseGroupModal() { if (saving) return; showGroupModal = false;  }
+    private void ClosePlanModal() { if (saving) return; showPlanModal = false;  }
+    private void CloseRatesModal() { if (saving) return; showRatesModal = false;  }
 
     private List<GroupDto>? groups;
     private List<PlanDto>? plans;
@@ -552,7 +495,7 @@ else
         gSubType = "standard"; gDailyYuan = gWeeklyYuan = gMonthlyYuan = null; gValidDays = 30;
         gSelectedServices = new(); gExclusive = false; gRpm = 0;
         gProfitEnabled = false; gProfitMargin = 0.2m; gProfitBuffer = 0.05m;
-        groupFieldErrors.Clear(); showGroupModal = true; pendingDialog = "group";
+        groupFieldErrors.Clear(); showGroupModal = true;
     }
 
     private void OpenEditGroup(GroupDto g)
@@ -563,7 +506,7 @@ else
         gValidDays = g.DefaultValidityDays; gSelectedServices = g.ServiceIds.ToHashSet();
         gExclusive = g.IsExclusive; gRpm = g.RpmLimit;
         gProfitEnabled = g.ProfitControlEnabled; gProfitMargin = g.ProfitMinMargin; gProfitBuffer = g.ProfitSafetyBuffer;
-        groupFieldErrors.Clear(); showGroupModal = true; pendingDialog = "group";
+        groupFieldErrors.Clear(); showGroupModal = true;
     }
 
     private void ToggleServiceScope(int sid, bool checkedVal)
@@ -589,7 +532,7 @@ else
             var resp = editGroupId == 0
                 ? await Http.PostAsJsonAsync("/admin/groups", payload)
                 : await Http.PutAsJsonAsync($"/admin/groups/{editGroupId}", payload);
-            if (resp.IsSuccessStatusCode) { showGroupModal = false; await DialogClose(); Toasts.Ok("分组已保存"); await LoadAsync(); }
+            if (resp.IsSuccessStatusCode) { showGroupModal = false;  Toasts.Ok("分组已保存"); await LoadAsync(); }
             else if (!await ShowFieldErrors(resp, groupFieldErrors)) await ToastError(resp);
         }
         finally { saving = false; }
@@ -607,14 +550,14 @@ else
     {
         editPlanId = 0; pGroupId = (groups ?? new()).FirstOrDefault(x => x.SubscriptionType == "subscription")?.Id ?? 0;
         pName = ""; pDesc = ""; pPriceYuan = 20m; pDays = 30; pForSale = true;
-        planFieldErrors.Clear(); showPlanModal = true; pendingDialog = "plan";
+        planFieldErrors.Clear(); showPlanModal = true;
     }
 
     private void OpenEditPlan(PlanDto p)
     {
         editPlanId = p.Id; pGroupId = p.GroupId; pName = p.Name; pDesc = p.Description;
         pPriceYuan = p.PriceYuan; pDays = p.ValidityDays; pForSale = p.ForSale;
-        planFieldErrors.Clear(); showPlanModal = true; pendingDialog = "plan";
+        planFieldErrors.Clear(); showPlanModal = true;
     }
 
     private async Task SavePlan()
@@ -626,7 +569,7 @@ else
             var resp = editPlanId == 0
                 ? await Http.PostAsJsonAsync("/admin/subscription-plans", payload)
                 : await Http.PutAsJsonAsync($"/admin/subscription-plans/{editPlanId}", payload);
-            if (resp.IsSuccessStatusCode) { showPlanModal = false; await DialogClose(); Toasts.Ok("套餐已保存"); await LoadAsync(); }
+            if (resp.IsSuccessStatusCode) { showPlanModal = false;  Toasts.Ok("套餐已保存"); await LoadAsync(); }
             else if (!await ShowFieldErrors(resp, planFieldErrors)) await ToastError(resp);
         }
         finally { saving = false; }
@@ -647,7 +590,7 @@ else
         userRates = await Http.GetFromJsonAsync<List<UserRateDto>>($"/admin/groups/{g.Id}/user-rates") ?? new();
         rateFieldErrors.Clear();
         showRatesModal = true;
-        pendingDialog = "rates";
+
     }
 
     private async Task SaveUserRate()

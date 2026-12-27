@@ -14,117 +14,120 @@
         <p class="eg-sub">对比上游服务商采购成本与系统对外售价，按服务商 / 模型 / 分组 / 用户核算代理毛利与亏损预警</p>
     </div>
     <div class="d-flex gap-2">
-        <a class="btn btn-outline-secondary btn-sm" href="services">配置服务商采购价</a>
-        <a class="btn btn-outline-secondary btn-sm" href="pricing">配置模型售价</a>
+        <a class="console-link" href="services">配置服务商采购价</a>
+        <a class="console-link" href="pricing">配置模型售价</a>
         <AntDesign.Button Type="ButtonType.Text" Size="ButtonSize.Small" OnClick="LoadAsync"><YuSwitch.Components.Shared.Icon Name="arrow-clockwise" Size="13" /> 刷新</AntDesign.Button>
     </div>
 </div>
 
 <!-- 筛选条件 -->
-<div class="card mb-3">
-    <div class="card-body py-2">
-        <div class="row g-2 align-items-end">
+<AntDesign.Card Class="mb-3">
+    <div class="row g-2 align-items-end">
             <div class="col-md-2">
-                <label class="eg-label mb-1" for="profit-filter-hours">统计周期</label>
-                <select id="profit-filter-hours" class="form-select form-select-sm" @bind="hours" @bind:after="LoadAsync">
-                    <option value="24">最近 24 小时</option>
-                    <option value="72">最近 3 天</option>
-                    <option value="168">最近 7 天</option>
-                    <option value="720">最近 30 天</option>
-                    <option value="0">全部历史</option>
-                </select>
+                <label class="eg-label mb-1" for="profit-filter-hours_list">统计周期</label>
+                <AntDesign.Select TItemValue="int" TItem="int" Id="profit-filter-hours" @bind-Value="hours" @bind-Value:after="LoadAsync">
+                    <SelectOptions>
+                        <AntDesign.SelectOption TItemValue="int" TItem="int" Value="24" Label="最近 24 小时" />
+                        <AntDesign.SelectOption TItemValue="int" TItem="int" Value="72" Label="最近 3 天" />
+                        <AntDesign.SelectOption TItemValue="int" TItem="int" Value="168" Label="最近 7 天" />
+                        <AntDesign.SelectOption TItemValue="int" TItem="int" Value="720" Label="最近 30 天" />
+                        <AntDesign.SelectOption TItemValue="int" TItem="int" Value="0" Label="全部历史" />
+                    </SelectOptions>
+                </AntDesign.Select>
             </div>
             <div class="col-md-2">
-                <label class="eg-label mb-1" for="profit-filter-service">服务商</label>
-                <select id="profit-filter-service" class="form-select form-select-sm" @bind="filterService" @bind:after="LoadAsync">
-                    <option value="">全部服务商</option>
-                    @foreach (var s in serviceOptions)
-                    {
-                        <option value="@s">@s</option>
-                    }
-                </select>
+                <label class="eg-label mb-1" for="profit-filter-service_list">服务商</label>
+                <AntDesign.Select TItemValue="string" TItem="string" Id="profit-filter-service" @bind-Value="filterService" @bind-Value:after="LoadAsync">
+                    <SelectOptions>
+                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@string.Empty" Label="全部服务商" />
+                        @foreach (var s in serviceOptions)
+                        {
+                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@s" Label="@s" />
+                        }
+                    </SelectOptions>
+                </AntDesign.Select>
             </div>
             <div class="col-md-2">
-                <label class="eg-label mb-1" for="profit-filter-model">模型</label>
-                <select id="profit-filter-model" class="form-select form-select-sm" @bind="filterModel" @bind:after="LoadAsync">
-                    <option value="">全部模型</option>
-                    @foreach (var m in modelOptions)
-                    {
-                        <option value="@m">@m</option>
-                    }
-                </select>
+                <label class="eg-label mb-1" for="profit-filter-model_list">模型</label>
+                <AntDesign.Select TItemValue="string" TItem="string" Id="profit-filter-model" @bind-Value="filterModel" @bind-Value:after="LoadAsync">
+                    <SelectOptions>
+                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@string.Empty" Label="全部模型" />
+                        @foreach (var m in modelOptions)
+                        {
+                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@m" Label="@m" />
+                        }
+                    </SelectOptions>
+                </AntDesign.Select>
             </div>
             <div class="col-md-2">
-                <label class="eg-label mb-1" for="profit-filter-group">分组</label>
-                <select id="profit-filter-group" class="form-select form-select-sm" @bind="filterGroupId" @bind:after="LoadAsync">
-                    <option value="">全部分组</option>
-                    @foreach (var g in groupOptions)
-                    {
-                        <option value="@g.Id">@g.Name</option>
-                    }
-                </select>
+                <label class="eg-label mb-1" for="profit-filter-group_list">分组</label>
+                <AntDesign.Select TItemValue="string" TItem="string" Id="profit-filter-group" @bind-Value="filterGroupId" @bind-Value:after="LoadAsync">
+                    <SelectOptions>
+                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@string.Empty" Label="全部分组" />
+                        @foreach (var g in groupOptions)
+                        {
+                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@g.Id.ToString()" Label="@g.Name" />
+                        }
+                    </SelectOptions>
+                </AntDesign.Select>
             </div>
             <div class="col-md-2">
-                <label class="eg-label mb-1" for="profit-filter-billing">结算方式</label>
-                <select id="profit-filter-billing" class="form-select form-select-sm" @bind="filterBillingType" @bind:after="LoadAsync">
-                    <option value="">全部方式</option>
-                    <option value="balance">余额按量</option>
-                    <option value="subscription">订阅额度</option>
-                </select>
+                <label class="eg-label mb-1" for="profit-filter-billing_list">结算方式</label>
+                <AntDesign.Select TItemValue="string" TItem="string" Id="profit-filter-billing" @bind-Value="filterBillingType" @bind-Value:after="LoadAsync">
+                    <SelectOptions>
+                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@string.Empty" Label="全部方式" />
+                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("balance")" Label="余额按量" />
+                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("subscription")" Label="订阅额度" />
+                    </SelectOptions>
+                </AntDesign.Select>
             </div>
             <div class="col-md-2">
-                <button class="btn btn-sm btn-outline-secondary w-100" @onclick="ResetFilters">重置筛选</button>
+                <AntDesign.Button OnClick="ResetFilters" Size="AntDesign.ButtonSize.Small" Class="w-100">重置筛选</AntDesign.Button>
             </div>
         </div>
-    </div>
-</div>
+</AntDesign.Card>
 
 @if (loading)
 {
-    <p><span class="spinner-border spinner-border-sm"></span> 统计计算中...</p>
+    <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 统计计算中...</p>
 }
 else if (data is not null)
 {
     @if (data.Summary.EqualCostRequests > 0)
     {
-        <div class="alert alert-info py-2 small mb-3">
-            当前统计窗口内有 <strong>@UiFormat.N(data.Summary.EqualCostRequests)</strong> 次调用的“上游采购成本 = 系统基准售价”（未单独配置采购价且服务商成本倍率为 1.0）。
-            您可在 <a href="services">服务管理</a> 设置渠道成本折扣倍率（如 <code>0.5</code>）或在模型配置中填写<strong>上游采购单价</strong>，即可精准统计价差利润。
-        </div>
+        <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small mb-3">
+            <MessageTemplate>当前统计窗口内有 <strong>@UiFormat.N(data.Summary.EqualCostRequests)</strong> 次调用的“上游采购成本 = 系统基准售价”（未单独配置采购价且服务商成本倍率为 1.0）。
+            您可在 <a href="services">服务管理</a> 设置渠道成本折扣倍率（如 <code>0.5</code>）或在模型配置中填写<strong>上游采购单价</strong>，即可精准统计价差利润。</MessageTemplate>
+        </AntDesign.Alert>
     }
 
     @if (data.Summary.LossRequests > 0)
     {
-        <div class="alert alert-warning py-2 small mb-3">
-            检测到 <strong>@UiFormat.N(data.Summary.LossRequests)</strong> 次负毛利调用（用户实付低于上游采购成本），累计倒贴亏损 <strong>@UiFormat.Yuan(data.Summary.LossAmount, 2, 6)</strong>（建议检查分组折扣倍率或启用分组毛利风控）。
-        </div>
+        <AntDesign.Alert Type="AntDesign.AlertType.Warning" ShowIcon="true" Class="console-alert py-2 small mb-3">
+            <MessageTemplate>检测到 <strong>@UiFormat.N(data.Summary.LossRequests)</strong> 次负毛利调用（用户实付低于上游采购成本），累计倒贴亏损 <strong>@UiFormat.Yuan(data.Summary.LossAmount, 2, 6)</strong>（建议检查分组折扣倍率或启用分组毛利风控）。</MessageTemplate>
+        </AntDesign.Alert>
     }
 
     <!-- 核心利润 KPI -->
     <div class="eg-statbar mb-3">
         <div class="eg-statcell">
-            <div class="eg-statcell-label">真实现金总营收</div>
-            <div class="eg-statcell-value" title="精确值：@UiFormat.Yuan(data.Summary.CashRevenue, 10, 10)" tabindex="0">@UiFormat.Yuan(data.Summary.CashRevenue, 2, 6)</div>
+            <div class="eg-statcell-value" title="精确值：@UiFormat.Yuan(data.Summary.CashRevenue, 10, 10)" tabindex="0"><AntDesign.Statistic Title="真实现金总营收" Value="@UiFormat.Yuan(data.Summary.CashRevenue, 2, 6)" /></div>
             <div class="eg-statcell-sub">按量 @UiFormat.Yuan(data.Summary.BalanceRevenue, 2, 4) + 售卡 @UiFormat.Yuan(data.Summary.SubscriptionPurchaseRevenue, 2, 4)</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">上游总采购成本</div>
-            <div class="eg-statcell-value text-secondary" title="精确值：@UiFormat.Yuan(data.Summary.TotalUpstreamCost, 10, 10)" tabindex="0">@UiFormat.Yuan(data.Summary.TotalUpstreamCost, 2, 6)</div>
+            <div class="eg-statcell-value text-secondary" title="精确值：@UiFormat.Yuan(data.Summary.TotalUpstreamCost, 10, 10)" tabindex="0"><AntDesign.Statistic Title="上游总采购成本" Value="@UiFormat.Yuan(data.Summary.TotalUpstreamCost, 2, 6)" /></div>
             <div class="eg-statcell-sub">约 @UiFormat.Usd(data.Summary.TotalUpstreamCost, Settings.UsdToCnyRate, 2, 6)</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">综合代理毛利 (收款口径)</div>
-            <div class="eg-statcell-value @(data.Summary.CashProfit >= 0 ? "text-success" : "text-danger")" title="精确值：@UiFormat.Yuan(data.Summary.CashProfit, 10, 10)" tabindex="0">@UiFormat.Yuan(data.Summary.CashProfit, 2, 6)@ProfitWord(data.Summary.CashProfit)</div>
+            <div class="eg-statcell-value @(data.Summary.CashProfit >= 0 ? "text-success" : "text-danger")" title="精确值：@UiFormat.Yuan(data.Summary.CashProfit, 10, 10)" tabindex="0"><AntDesign.Statistic Title="综合代理毛利 (收款口径)" Value="@UiFormat.Yuan(data.Summary.CashProfit, 2, 6)"><SuffixTemplate>@ProfitWord(data.Summary.CashProfit)</SuffixTemplate></AntDesign.Statistic></div>
             <div class="eg-statcell-sub">毛利率 @data.Summary.CashMarginPct.ToString("0.00")% · 约 @UiFormat.Usd(data.Summary.CashProfit, Settings.UsdToCnyRate, 2, 6)</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">按调用差价利润 (含订阅折算)</div>
-            <div class="eg-statcell-value @(data.Summary.PerCallProfit >= 0 ? "text-success" : "text-danger")">@UiFormat.Yuan(data.Summary.PerCallProfit, 2, 6)@ProfitWord(data.Summary.PerCallProfit)</div>
+            <div class="eg-statcell-value @(data.Summary.PerCallProfit >= 0 ? "text-success" : "text-danger")"><AntDesign.Statistic Title="按调用差价利润 (含订阅折算)" Value="@UiFormat.Yuan(data.Summary.PerCallProfit, 2, 6)"><SuffixTemplate>@ProfitWord(data.Summary.PerCallProfit)</SuffixTemplate></AntDesign.Statistic></div>
             <div class="eg-statcell-sub">折算 @UiFormat.Yuan(data.Summary.BilledValue, 2, 4) · 毛利率 @data.Summary.PerCallMarginPct.ToString("0.00")%</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">已计费调用 / Tokens</div>
-            <div class="eg-statcell-value">@UiFormat.N(data.Summary.Requests)</div>
+            <AntDesign.Statistic Title="已计费调用 / Tokens" Value="@UiFormat.N(data.Summary.Requests)" />
             <div class="eg-statcell-sub">Tokens @UiFormat.Tokens(data.Summary.TotalTokens) · 按量 @UiFormat.N(data.Summary.BalanceRequests) / 订阅 @UiFormat.N(data.Summary.SubscriptionRequests)</div>
         </div>
     </div>
@@ -133,257 +136,332 @@ else if (data is not null)
     @if (data.Timeline.Count > 0)
     {
         var maxVal = Math.Max(1L, data.Timeline.Max(t => Math.Max(t.BilledValue, t.UpstreamCost)));
-        <div class="card mb-3">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <span>售价、上游成本与毛利趋势</span>
-                <span class="small text-muted">按@(hours is > 0 and <= 48 ? "小时" : "天")聚合 · 对外定价折算口径</span>
-            </div>
-            <div class="card-body">
+        <AntDesign.Card Class="mb-3">
+            <TitleTemplate><div class="console-card-heading"><span>售价、上游成本与毛利趋势</span>
+                <span class="small text-muted">按@(hours is > 0 and <= 48 ? "小时" : "天")聚合 · 对外定价折算口径</span></div></TitleTemplate>
+            <ChildContent>
                 <div class="table-responsive">
-                    <table class="ant-table ant-table-small align-middle mb-0">
-                        <thead>
-                            <tr>
-                                <th style="width:140px">时段</th>
-                                <th style="width:80px">调用数</th>
-                                <th>营收 vs 成本可视化</th>
-                                <th class="text-end" style="width:130px">对外定价/实收</th>
-                                <th class="text-end" style="width:130px">上游采购成本</th>
-                                <th class="text-end" style="width:130px">利润</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var t in data.Timeline)
-                            {
-                                var revW = t.BilledValue * 100.0 / maxVal;
-                                var costW = t.UpstreamCost * 100.0 / maxVal;
-                                <tr>
-                                    <td class="small font-monospace">@t.Bucket</td>
-                                    <td class="small">@UiFormat.N(t.Requests)</td>
-                                    <td>
-                                        <div class="d-flex flex-column gap-1">
-                                            <div class="bg-light rounded" style="height:6px;overflow:hidden">
-                                                <div class="bg-primary" style="height:100%;width:@revW.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)%" title="营收" tabindex="0"></div>
-                                            </div>
-                                            <div class="bg-light rounded" style="height:6px;overflow:hidden">
-                                                <div class="bg-secondary" style="height:100%;width:@costW.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)%" title="成本" tabindex="0"></div>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td class="text-end small font-monospace">@UiFormat.Yuan(t.BilledValue, 2, 6)</td>
-                                    <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(t.UpstreamCost, 2, 6)</td>
-                                    <td class="text-end small font-monospace fw-semibold @(t.Profit >= 0 ? "text-success" : "text-danger")">@UiFormat.Yuan(t.Profit, 2, 6)@ProfitWord(t.Profit)</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
+                    <AntDesign.Table DataSource="@(data.Timeline)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                        <ChildContent Context="t">
+                            <AntDesign.ActionColumn Title="时段">
+                                <div class="small font-monospace">
+                                    @t.Bucket
+                                </div>
+                            </AntDesign.ActionColumn>
+                            <AntDesign.ActionColumn Title="调用数">
+                                <div class="small">
+                                    @UiFormat.N(t.Requests)
+                                </div>
+                            </AntDesign.ActionColumn>
+                            <AntDesign.ActionColumn Title="营收 vs 成本可视化">
+                                @{
+                                    var revW = t.BilledValue * 100.0 / maxVal;
+                                    var costW = t.UpstreamCost * 100.0 / maxVal;
+                                }
+                                <div class="d-flex flex-column gap-1">
+                                    <div class="bg-light rounded" style="height:6px;overflow:hidden">
+                                        <div class="bg-primary" style="height:100%;width:@revW.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)%" title="营收" tabindex="0"></div>
+                                    </div>
+                                    <div class="bg-light rounded" style="height:6px;overflow:hidden">
+                                        <div class="bg-secondary" style="height:100%;width:@costW.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)%" title="成本" tabindex="0"></div>
+                                    </div>
+                                </div>
+                            </AntDesign.ActionColumn>
+                            <AntDesign.ActionColumn Title="对外定价/实收" Align="AntDesign.ColumnAlign.Right">
+                                <div class="text-end small font-monospace">
+                                    @UiFormat.Yuan(t.BilledValue, 2, 6)
+                                </div>
+                            </AntDesign.ActionColumn>
+                            <AntDesign.ActionColumn Title="上游采购成本" Align="AntDesign.ColumnAlign.Right">
+                                <div class="text-end small font-monospace text-muted">
+                                    @UiFormat.Yuan(t.UpstreamCost, 2, 6)
+                                </div>
+                            </AntDesign.ActionColumn>
+                            <AntDesign.ActionColumn Title="利润" Align="AntDesign.ColumnAlign.Right">
+                                <div class="text-end small font-monospace fw-semibold @(t.Profit >= 0 ? "text-success" : "text-danger")">
+                                    @UiFormat.Yuan(t.Profit, 2, 6)@ProfitWord(t.Profit)
+                                </div>
+                            </AntDesign.ActionColumn>
+                        </ChildContent>
+                        <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                    </AntDesign.Table>
                 </div>
-            </div>
-        </div>
+            </ChildContent>
+        </AntDesign.Card>
     }
 
     <!-- 多维度明细 Tabs -->
     <!-- 多维度明细 Tabs：互斥标签页用 .eg-segmented，不占用主操作位 -->
     <div class="mb-2 d-flex gap-2 flex-wrap">
-        <div class="eg-segmented" role="tablist" aria-label="利润统计维度">
-            <button type="button" role="tab" aria-selected="@(tab == "service")" class="btn @(tab == "service" ? "on" : "")" @onclick='() => tab = "service"'>按服务商 (@data.ByService.Count)</button>
-            <button type="button" role="tab" aria-selected="@(tab == "model")" class="btn @(tab == "model" ? "on" : "")" @onclick='() => tab = "model"'>按模型 (@data.ByModel.Count)</button>
-            <button type="button" role="tab" aria-selected="@(tab == "group")" class="btn @(tab == "group" ? "on" : "")" @onclick='() => tab = "group"'>按分组 (@data.ByGroup.Count)</button>
-            <button type="button" role="tab" aria-selected="@(tab == "user")" class="btn @(tab == "user" ? "on" : "")" @onclick='() => tab = "user"'>按用户 (@data.ByUser.Count)</button>
-            <button type="button" role="tab" aria-selected="@(tab == "calls")" class="btn @(tab == "calls" ? "on" : "")" @onclick='() => tab = "calls"'>亏损与最近调用 (@data.RecentCalls.Count)</button>
-        </div>
+        <AntDesign.Tabs @bind-ActiveKey="tab" Class="console-tabs" Animated="false">
+            <AntDesign.TabPane Key="service"><TabTemplate>按服务商 (@data.ByService.Count)</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="model"><TabTemplate>按模型 (@data.ByModel.Count)</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="group"><TabTemplate>按分组 (@data.ByGroup.Count)</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="user"><TabTemplate>按用户 (@data.ByUser.Count)</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="calls"><TabTemplate>亏损与最近调用 (@data.RecentCalls.Count)</TabTemplate></AntDesign.TabPane>
+        </AntDesign.Tabs>
     </div>
 
-    <div class="card">
+    <AntDesign.Card Class="console-table-card">
         <div class="table-responsive">
             @if (tab == "service")
             {
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>服务提供商</th>
-                            <th>成本折扣倍率</th>
-                            <th>调用数</th>
-                            <th>总 Tokens</th>
-                            <th class="text-end">均售价 (¥/1M)</th>
-                            <th class="text-end">均进价 (¥/1M)</th>
-                            <th class="text-end">系统售价总额</th>
-                            <th class="text-end">上游成本总额</th>
-                            <th class="text-end">代理利润</th>
-                            <th class="text-end">毛利率</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var r in data.ByService)
-                        {
-                            <tr>
-                                <td class="fw-medium">@r.Key</td>
-                                <td class="small font-monospace">@(r.ConfiguredCostMultiplier?.ToString("0.###") ?? "-") ×</td>
-                                <td class="small">@UiFormat.N(r.Requests)</td>
-                                <td class="small">@UiFormat.Tokens(r.TotalTokens)</td>
-                                <td class="text-end small font-monospace">¥@UiFormat.Dec(r.AvgSalePer1MCny, 0, 4)</td>
-                                <td class="text-end small font-monospace text-muted">¥@UiFormat.Dec(r.AvgUpstreamPer1MCny, 0, 4)</td>
-                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.BilledValue, 2, 6)</td>
-                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
-                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
-                                    <div>@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</div>
-                                    <div class="small fw-normal text-muted">约 @UiFormat.Usd(r.Profit, Settings.UsdToCnyRate, 2, 4)</div>
-                                </td>
-                                <td class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">@r.MarginPct.ToString("0.00")%</td>
-                            </tr>
-                        }
-                        @if (data.ByService.Count == 0)
-                        {
-                            <tr><td colspan="10" class="text-center text-muted py-4">暂无已计费数据</td></tr>
-                        }
-                    </tbody>
-                </table>
+                <AntDesign.Table DataSource="@(data.ByService)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                    <ChildContent Context="r">
+                        <AntDesign.ActionColumn Title="服务提供商">
+                            <div class="fw-medium">
+                                @r.Key
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="成本折扣倍率">
+                            <div class="small font-monospace">
+                                @(r.ConfiguredCostMultiplier?.ToString("0.###") ?? "-") ×
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="调用数">
+                            <div class="small">
+                                @UiFormat.N(r.Requests)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="总 Tokens">
+                            <div class="small">
+                                @UiFormat.Tokens(r.TotalTokens)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="均售价 (¥/1M)" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace">
+                                ¥@UiFormat.Dec(r.AvgSalePer1MCny, 0, 4)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="均进价 (¥/1M)" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace text-muted">
+                                ¥@UiFormat.Dec(r.AvgUpstreamPer1MCny, 0, 4)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="系统售价总额" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace">
+                                @UiFormat.Yuan(r.BilledValue, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="上游成本总额" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace text-muted">
+                                @UiFormat.Yuan(r.UpstreamCost, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="代理利润" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
+                                <div>@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</div>
+                                <div class="small fw-normal text-muted">约 @UiFormat.Usd(r.Profit, Settings.UsdToCnyRate, 2, 4)</div>
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="毛利率" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">
+                                @r.MarginPct.ToString("0.00")%
+                            </div>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             }
             else if (tab == "model")
             {
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>模型名称</th>
-                            <th>调用数</th>
-                            <th>总 Tokens</th>
-                            <th class="text-end">均售价 (¥/1M)</th>
-                            <th class="text-end">均进价 (¥/1M)</th>
-                            <th class="text-end">系统售价总额</th>
-                            <th class="text-end">上游成本总额</th>
-                            <th class="text-end">代理利润</th>
-                            <th class="text-end">毛利率</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var r in data.ByModel)
-                        {
-                            <tr>
-                                <td class="fw-medium"><code>@r.Key</code></td>
-                                <td class="small">@UiFormat.N(r.Requests)</td>
-                                <td class="small">@UiFormat.Tokens(r.TotalTokens)</td>
-                                <td class="text-end small font-monospace">¥@UiFormat.Dec(r.AvgSalePer1MCny, 0, 4)</td>
-                                <td class="text-end small font-monospace text-muted">¥@UiFormat.Dec(r.AvgUpstreamPer1MCny, 0, 4)</td>
-                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.BilledValue, 2, 6)</td>
-                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
-                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
-                                    <div>@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</div>
-                                    <div class="small fw-normal text-muted">约 @UiFormat.Usd(r.Profit, Settings.UsdToCnyRate, 2, 4)</div>
-                                </td>
-                                <td class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">@r.MarginPct.ToString("0.00")%</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <AntDesign.Table DataSource="@(data.ByModel)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                    <ChildContent Context="r">
+                        <AntDesign.ActionColumn Title="模型名称">
+                            <div class="fw-medium">
+                                <code>@r.Key</code>
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="调用数">
+                            <div class="small">
+                                @UiFormat.N(r.Requests)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="总 Tokens">
+                            <div class="small">
+                                @UiFormat.Tokens(r.TotalTokens)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="均售价 (¥/1M)" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace">
+                                ¥@UiFormat.Dec(r.AvgSalePer1MCny, 0, 4)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="均进价 (¥/1M)" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace text-muted">
+                                ¥@UiFormat.Dec(r.AvgUpstreamPer1MCny, 0, 4)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="系统售价总额" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace">
+                                @UiFormat.Yuan(r.BilledValue, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="上游成本总额" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace text-muted">
+                                @UiFormat.Yuan(r.UpstreamCost, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="代理利润" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
+                                <div>@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</div>
+                                <div class="small fw-normal text-muted">约 @UiFormat.Usd(r.Profit, Settings.UsdToCnyRate, 2, 4)</div>
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="毛利率" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">
+                                @r.MarginPct.ToString("0.00")%
+                            </div>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             }
             else if (tab == "group")
             {
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>分组</th>
-                            <th>模式</th>
-                            <th>调用数</th>
-                            <th>总 Tokens</th>
-                            <th class="text-end">对外计费总额</th>
-                            <th class="text-end">上游采购成本</th>
-                            <th class="text-end">利润差价</th>
-                            <th class="text-end">毛利率</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var r in data.ByGroup)
-                        {
-                            <tr>
-                                <td class="fw-medium">@r.GroupName</td>
-                                <td><span class="badge @(r.SubscriptionType == "subscription" ? "bg-info text-dark" : "bg-secondary")">@(r.SubscriptionType == "subscription" ? "订阅" : "余额")</span></td>
-                                <td class="small">@UiFormat.N(r.Requests)</td>
-                                <td class="small">@UiFormat.Tokens(r.TotalTokens)</td>
-                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.BilledValue, 2, 6)</td>
-                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
-                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</td>
-                                <td class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">@r.MarginPct.ToString("0.00")%</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <AntDesign.Table DataSource="@(data.ByGroup)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                    <ChildContent Context="r">
+                        <AntDesign.ActionColumn Title="分组">
+                            <div class="fw-medium">
+                                @r.GroupName
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="模式">
+                            <AntDesign.Tag Color="@(r.SubscriptionType == "subscription" ? "blue" : "default")">@(r.SubscriptionType == "subscription" ? "订阅" : "余额")</AntDesign.Tag>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="调用数">
+                            <div class="small">
+                                @UiFormat.N(r.Requests)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="总 Tokens">
+                            <div class="small">
+                                @UiFormat.Tokens(r.TotalTokens)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="对外计费总额" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace">
+                                @UiFormat.Yuan(r.BilledValue, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="上游采购成本" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace text-muted">
+                                @UiFormat.Yuan(r.UpstreamCost, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="利润差价" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
+                                @UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="毛利率" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">
+                                @r.MarginPct.ToString("0.00")%
+                            </div>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             }
             else if (tab == "user")
             {
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>用户</th>
-                            <th>调用数</th>
-                            <th>总 Tokens</th>
-                            <th class="text-end">余额实付</th>
-                            <th class="text-end">订阅额度消耗</th>
-                            <th class="text-end">上游成本</th>
-                            <th class="text-end">贡献毛利</th>
-                            <th class="text-end">毛利率</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var r in data.ByUser)
-                        {
-                            <tr>
-                                <td>
-                                    <div class="fw-medium small">@r.Email</div>
-                                    @if (!string.IsNullOrEmpty(r.Username)) { <div class="text-muted small">@r.Username</div> }
-                                </td>
-                                <td class="small">@UiFormat.N(r.Requests)</td>
-                                <td class="small">@UiFormat.Tokens(r.TotalTokens)</td>
-                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.BalanceRevenue, 2, 6)</td>
-                                <td class="text-end small font-monospace text-info">@UiFormat.Yuan(r.SubscriptionUsageValue, 2, 6)</td>
-                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
-                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">@UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)</td>
-                                <td class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">@r.MarginPct.ToString("0.00")%</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <AntDesign.Table DataSource="@(data.ByUser)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                    <ChildContent Context="r">
+                        <AntDesign.ActionColumn Title="用户">
+                            <div class="fw-medium small">@r.Email</div>
+                            @if (!string.IsNullOrEmpty(r.Username)) { <div class="text-muted small">@r.Username</div> }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="调用数">
+                            <div class="small">
+                                @UiFormat.N(r.Requests)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="总 Tokens">
+                            <div class="small">
+                                @UiFormat.Tokens(r.TotalTokens)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="余额实付" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace">
+                                @UiFormat.Yuan(r.BalanceRevenue, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="订阅额度消耗" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace text-info">
+                                @UiFormat.Yuan(r.SubscriptionUsageValue, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="上游成本" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace text-muted">
+                                @UiFormat.Yuan(r.UpstreamCost, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="贡献毛利" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
+                                @UiFormat.Yuan(r.Profit, 2, 6)@ProfitWord(r.Profit)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="毛利率" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small fw-semibold @(r.MarginPct >= 0 ? "text-success" : "text-danger")">
+                                @r.MarginPct.ToString("0.00")%
+                            </div>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             }
             else
             {
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>时间</th>
-                            <th>服务商 / 模型</th>
-                            <th>用户 / 分组</th>
-                            <th>Tokens</th>
-                            <th>倍率 (用户×/上游×)</th>
-                            <th class="text-end">用户实付</th>
-                            <th class="text-end">上游成本</th>
-                            <th class="text-end">单笔利润</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var r in data.RecentCalls)
-                        {
-                            <tr class="@(r.Profit < 0 ? "table-warning" : "")">
-                                <td class="small font-monospace">@r.Timestamp.ToString("MM-dd HH:mm:ss")</td>
-                                <td class="small">
-                                    <div>@r.ServiceName</div>
-                                    <code>@r.Model</code>
-                                </td>
-                                <td class="small">
-                                    <div>@r.UserEmail</div>
-                                    <span class="text-muted">@(string.IsNullOrEmpty(r.GroupName) ? "-" : r.GroupName) · @r.BillingType</span>
-                                </td>
-                                <td class="small" title="精确值：@UiFormat.N(r.TotalTokens)" tabindex="0">@UiFormat.Tokens(r.TotalTokens)</td>
-                                <td class="small font-monospace">@r.RateMultiplier.ToString("0.##")× / @r.ServiceCostMultiplier.ToString("0.##")×</td>
-                                <td class="text-end small font-monospace">@UiFormat.Yuan(r.Cost, 2, 6)</td>
-                                <td class="text-end small font-monospace text-muted">@UiFormat.Yuan(r.UpstreamCost, 2, 6)</td>
-                                <td class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
-                                    @UiFormat.Yuan(r.Profit, 2, 6) (@r.MarginPct.ToString("0.0")%)@ProfitWord(r.Profit)
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <AntDesign.Table DataSource="@(data.RecentCalls)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content" RowClassName="@(row => row.Data.Profit < 0 ? "loss-row" : string.Empty)">
+                    <ChildContent Context="r">
+                        <AntDesign.ActionColumn Title="时间">
+                            <div class="small font-monospace">
+                                @r.Timestamp.ToString("MM-dd HH:mm:ss")
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="服务商 / 模型">
+                            <div class="small">
+                                <div>@r.ServiceName</div>
+                                <code>@r.Model</code>
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="用户 / 分组">
+                            <div class="small">
+                                <div>@r.UserEmail</div>
+                                <span class="text-muted">@(string.IsNullOrEmpty(r.GroupName) ? "-" : r.GroupName) · @r.BillingType</span>
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="Tokens">
+                            <div class="small" title="精确值：@UiFormat.N(r.TotalTokens)" tabindex="0">
+                                @UiFormat.Tokens(r.TotalTokens)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="倍率 (用户×/上游×)">
+                            <div class="small font-monospace">
+                                @r.RateMultiplier.ToString("0.##")× / @r.ServiceCostMultiplier.ToString("0.##")×
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="用户实付" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace">
+                                @UiFormat.Yuan(r.Cost, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="上游成本" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end small font-monospace text-muted">
+                                @UiFormat.Yuan(r.UpstreamCost, 2, 6)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="单笔利润" Align="AntDesign.ColumnAlign.Right">
+                            <div class="text-end font-monospace fw-semibold @(r.Profit >= 0 ? "text-success" : "text-danger")">
+                                @UiFormat.Yuan(r.Profit, 2, 6) (@r.MarginPct.ToString("0.0")%)@ProfitWord(r.Profit)
+                            </div>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             }
         </div>
-    </div>
+    </AntDesign.Card>
 }
 
 @code {

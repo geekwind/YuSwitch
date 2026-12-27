@@ -115,7 +115,7 @@ public sealed class SubscriptionService
                 var price = Math.Max(0, plan.PriceCny);
                 var now = DateTime.UtcNow;
                 var nowStr = now.ToString("O");
-                var affected = await db.Database.ExecuteSqlInterpolatedAsync(
+                var affected = await db.Database.ExecuteSqlAsync(
                     $"UPDATE Users SET Balance = Balance - {price}, TotalSpent = TotalSpent + {price}, UpdatedAt = {nowStr} WHERE Id = {userId} AND Enabled = 1 AND Status = 'active' AND Balance >= {price}",
                     ct);
                 if (affected != 1)

@@ -37,38 +37,32 @@ else if (stats is not null)
     <!-- 核心指标条（紧凑单行，替代彩色图标卡片） -->
     <section class="eg-statbar" aria-label="用量核心指标">
         <div class="eg-statcell">
-            <div class="eg-statcell-label">总请求</div>
-            <div class="eg-statcell-value">@UiFormat.N(stats.Total)</div>
+            <AntDesign.Statistic Title="总请求" Value="@UiFormat.N(stats.Total)" />
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">成功</div>
-            <div class="eg-statcell-value text-success">@UiFormat.N(stats.Success)</div>
+            <div class="eg-statcell-value text-success"><AntDesign.Statistic Title="成功" Value="@UiFormat.N(stats.Success)" /></div>
             <div class="eg-statcell-sub">成功率 @SuccessRate</div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">失败</div>
-            <div class="eg-statcell-value @(stats.Failed > 0 ? "text-danger" : "")">@UiFormat.N(stats.Failed)</div>
+            <div class="eg-statcell-value @(stats.Failed > 0 ? "text-danger" : "")"><AntDesign.Statistic Title="失败" Value="@UiFormat.N(stats.Failed)" /></div>
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">总 Tokens</div>
-            <div class="eg-statcell-value">@UiFormat.Tokens(stats.TotalTokens)</div>
+            <AntDesign.Statistic Title="总 Tokens" Value="@UiFormat.Tokens(stats.TotalTokens)" />
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">平均延迟</div>
-            <div class="eg-statcell-value">@UiFormat.N(stats.AvgLatencyMs)<small>ms</small></div>
+            <AntDesign.Statistic Title="平均延迟" Value="@UiFormat.N(stats.AvgLatencyMs)" Suffix="ms" />
         </div>
         <div class="eg-statcell">
-            <div class="eg-statcell-label">平均首字 TTFT</div>
-            <div class="eg-statcell-value">@UiFormat.N(stats.AvgTtftMs)<small>ms</small></div>
+            <AntDesign.Statistic Title="平均首字 TTFT" Value="@UiFormat.N(stats.AvgTtftMs)" Suffix="ms" />
         </div>
     </section>
 
     <div class="row g-3 mb-3">
         <!-- Token 构成 -->
         <div class="col-lg-5">
-            <div class="card h-100">
-                <div class="card-header">Token 构成</div>
-                <div class="card-body">
+            <AntDesign.Card Class="h-100">
+                <TitleTemplate>Token 构成</TitleTemplate>
+                <ChildContent>
                     @if (stats.TotalTokens == 0 && stats.CacheReadTokens == 0)
                     {
                         <div class="eg-empty" role="status"><strong>暂无数据</strong><span>当前筛选条件没有可展示的 Token。</span></div>
@@ -101,15 +95,15 @@ else if (stats is not null)
                             </div>
                         }
                     }
-                </div>
-            </div>
+                </ChildContent>
+            </AntDesign.Card>
         </div>
 
         <!-- 缓存 + 失败概览 -->
         <div class="col-lg-7">
-            <div class="card h-100">
-                <div class="card-header">请求趋势</div>
-                <div class="card-body">
+            <AntDesign.Card Class="h-100">
+                <TitleTemplate>请求趋势</TitleTemplate>
+                <ChildContent>
                     @if (hourly is null || hourly.All(h => h.Success + h.Failed == 0))
                     {
                         <div class="eg-empty" role="status"><strong>暂无请求数据</strong><span>调整时间范围或筛选条件后重试。</span></div>
@@ -137,8 +131,8 @@ else if (stats is not null)
                             }
                         </svg>
                     }
-                </div>
-            </div>
+                </ChildContent>
+            </AntDesign.Card>
         </div>
     </div>
 
@@ -188,6 +182,7 @@ else if (stats is not null)
             if (autoRefresh && ShouldRefresh(context))
             {
                 await LoadAsync();
+                StateHasChanged();
             }
         });
 
@@ -247,7 +242,6 @@ else if (stats is not null)
         if (firstLoad)
         {
             loading = true;
-            StateHasChanged();
         }
         loadError = false;
         var qs = $"?hours={filter.Hours}&model={Uri.EscapeDataString(filter.Model)}" +
@@ -277,9 +271,6 @@ else if (stats is not null)
             }
         }
         loading = false;
-        // Event-driven refreshes aren't DOM event handlers, so nothing renders
-        // automatically after the awaits — render the fresh data explicitly.
-        StateHasChanged();
     }
 
     private void BuildSeries()
@@ -300,9 +291,9 @@ else if (stats is not null)
 
     private RenderFragment ShareCard(string title, Dictionary<string, int> data) => __builder =>
     {
-        <div class="card h-100">
-            <div class="card-header">@title</div>
-            <div class="card-body">
+        <AntDesign.Card Class="h-100">
+            <TitleTemplate>@title</TitleTemplate>
+            <ChildContent>
                 @if (data.Count == 0)
                 {
                     <p class="text-muted text-center my-4">暂无数据</p>
@@ -325,8 +316,8 @@ else if (stats is not null)
                         <p class="text-muted text-center small mb-0">… 共 @UiFormat.N(data.Count) 项</p>
                     }
                 }
-            </div>
-        </div>
+            </ChildContent>
+        </AntDesign.Card>
     };
 
     private static string LinePath(List<(double x, double y)> p)

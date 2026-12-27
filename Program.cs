@@ -407,10 +407,10 @@ using (var scope = app.Services.CreateScope())
             {
                 await using var tx = await db.Database.BeginTransactionAsync();
                 var factor = BillingPrecision.LegacyCentToAtomicFactor;
-                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE Users SET Balance = Balance * {factor}, TotalSpent = TotalSpent * {factor}");
-                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE CreditLedger SET AmountCents = AmountCents * {factor}");
-                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE UsageLogs SET Cost = Cost * {factor}, BaseCost = Cost * {factor}, UpstreamCost = Cost * {factor}");
-                await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE IdempotencyRecords SET Cost = Cost * {factor}");
+                await db.Database.ExecuteSqlAsync($"UPDATE Users SET Balance = Balance * {factor}, TotalSpent = TotalSpent * {factor}");
+                await db.Database.ExecuteSqlAsync($"UPDATE CreditLedger SET AmountCents = AmountCents * {factor}");
+                await db.Database.ExecuteSqlAsync($"UPDATE UsageLogs SET Cost = Cost * {factor}, BaseCost = Cost * {factor}, UpstreamCost = Cost * {factor}");
+                await db.Database.ExecuteSqlAsync($"UPDATE IdempotencyRecords SET Cost = Cost * {factor}");
                 var existingModels = await db.Models.ToListAsync();
                 foreach (var m in existingModels)
                 {
@@ -503,17 +503,13 @@ app.UseSerilogRequestLogging();
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
 
-// Default static-files pipeline (static web assets in dev, wwwroot next to
-// the exe when published). When there is no wwwroot on disk at all (single
-// exe copied around alone), fall back to the assets embedded at build time.
+// Serve files on disk first. WinExe builds can also have a partial wwwroot
+// without the Blazor script, so always fall back to embedded UI assets.
 app.UseStaticFiles();
-if (!Directory.Exists(Path.Combine(app.Environment.ContentRootPath, "wwwroot")))
+app.UseStaticFiles(new StaticFileOptions
 {
-    app.UseStaticFiles(new StaticFileOptions
-    {
-        FileProvider = new ManifestEmbeddedFileProvider(typeof(Program).Assembly, "wwwroot"),
-    });
-}
+    FileProvider = new ManifestEmbeddedFileProvider(typeof(Program).Assembly, "wwwroot"),
+});
 app.UseAntiforgery();
 
 // CORS is METADATA-scoped, not global: the permissive "Any" policy is applied

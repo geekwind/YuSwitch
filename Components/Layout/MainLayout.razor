@@ -2,6 +2,7 @@
 @inject AppSettingsService Settings
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject ToastService Toasts
 @using Microsoft.JSInterop
 @implements IDisposable
 
@@ -14,16 +15,16 @@
         <header class="top-row">
             <span class="eg-crumb">@Crumb</span>
             <span class="flex-fill"></span>
-            <span class="eg-status-pill" title="网关监听地址" role="status" aria-live="polite">
+            <span class="eg-status-pill" title="当前访问地址" role="status" aria-live="polite">
                 <span class="dot"></span>
-                网关运行中 · <span class="eg-mono">@Settings.ListenHost:@Settings.ListenPort</span>
+                网关运行中 · <span class="eg-mono">@(new Uri(Nav.BaseUri).Authority)</span>
             </span>
             <RealtimeStatus />
-            <a class="btn btn-sm btn-outline-secondary" href="portal" target="_blank" title="打开终端用户自助门户">用户门户 ↗</a>
-            <a class="btn btn-sm btn-outline-secondary" href="/admin/logout" title="退出管理员登录">退出</a>
-            <button type="button" class="eg-theme-toggle" title="@(isDark ? "切换到浅色" : "切换到深色")" aria-label="@(isDark ? "切换到浅色主题" : "切换到深色主题")" aria-pressed="@isDark" @onclick="ToggleTheme">
+            <a class="console-link" href="portal" target="_blank" title="打开终端用户自助门户">用户门户 ↗</a>
+            <a class="console-link" href="/admin/logout" data-enhance-nav="false" title="退出管理员登录">退出</a>
+            <AntDesign.Button Class="eg-theme-toggle" AriaLabel="@(isDark ? "切换到浅色主题" : "切换到深色主题")" OnClick="ToggleTheme">
                 <Icon Name="@(isDark ? "sun" : "moon")" Size="14" />
-            </button>
+            </AntDesign.Button>
         </header>
 
         <article class="content">
@@ -35,8 +36,8 @@
 <ToastHost />
 
 <div id="blazor-error-ui">
-    An unhandled error has occurred.
-    <a href="" class="reload">Reload</a>
+    页面发生错误，请刷新后重试。
+    <a href="" class="reload">刷新</a>
     <a class="dismiss" aria-label="关闭错误提示">×</a>
 </div>
 
@@ -80,6 +81,7 @@
                 "realtime" => "观测 / 实时订阅",
                 "profit" => "观测 / 利润统计",
                 "settings" => "系统 / 设置",
+                "Error" => "请求未完成",
                 _ => path,
             };
         }
@@ -114,12 +116,11 @@
         {
             await JS.InvokeVoidAsync("egSetTheme", isDark ? "dark" : "light");
         }
+        catch (JSDisconnectedException) { /* The page is closing. */ }
         catch (JSException)
         {
-            // Stale eg.js: set the attribute directly; persistence kicks in
-            // after the next hard refresh loads the current script.
-            await JS.InvokeVoidAsync("eval",
-                $"document.documentElement.setAttribute('data-theme','{(isDark ? "dark" : "light")}')");
+            isDark = !isDark;
+            Toasts.Error("无法切换主题，请刷新页面后重试。");
         }
     }
 }

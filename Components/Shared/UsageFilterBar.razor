@@ -2,14 +2,14 @@
 @inject HttpClient Http
 
 <div class="eg-filterbar">
-    <div class="eg-filter"><label>时间范围</label><Select DataSource="hoursOptions" @bind-Value="hours" /></div>
-    <div class="eg-filter"><label>模型</label><Select DataSource="@(opts?.Models ?? new())" @bind-Value="model" AllowClear /></div>
-    <div class="eg-filter"><label>服务</label><Select DataSource="@(opts?.Services ?? new())" @bind-Value="service" AllowClear /></div>
-    <div class="eg-filter"><label>Provider</label><Select DataSource="@(opts?.Providers ?? new())" @bind-Value="provider" AllowClear /></div>
+    <div class="eg-filter"><label for="field-hours_list">时间范围</label><Select Id="field-hours" TItemValue="int" TItem="int" DataSource="hoursOptions" ItemLabel="h => HourLabel(h)" @bind-Value="hours" aria-label="时间范围" /></div>
+    <div class="eg-filter"><label for="field-model_list">模型</label><Select Id="field-model" DataSource="@(opts?.Models ?? new())" @bind-Value="model" Placeholder="全部模型" aria-label="模型" EnableSearch AllowClear /></div>
+    <div class="eg-filter"><label for="field-service_list">服务</label><Select Id="field-service" DataSource="@(opts?.Services ?? new())" @bind-Value="service" Placeholder="全部服务" aria-label="服务" EnableSearch AllowClear /></div>
+    <div class="eg-filter"><label for="field-provider_list">Provider</label><Select Id="field-provider" DataSource="@(opts?.Providers ?? new())" @bind-Value="provider" Placeholder="全部Provider" aria-label="Provider" EnableSearch AllowClear /></div>
     @if (ShowKeyword)
-    { <div class="eg-filter eg-filter-grow"><label>关键字</label><Input Placeholder="搜索模型 / 内容…" @bind-Value="keyword" /></div> }
+    { <div class="eg-filter eg-filter-grow"><label for="field-keyword">关键字</label><Input Id="field-keyword" Placeholder="搜索模型 / 内容…" OnPressEnter="Apply" AllowClear BindOnInput="true" aria-label="关键字" @bind-Value="keyword" /></div> }
     @if (ShowStatus)
-    { <div class="eg-filter"><label>状态</label><Select DataSource="statusOptions" @bind-Value="status" AllowClear /></div> }
+    { <div class="eg-filter"><label for="field-status_list">状态</label><Select Id="field-status" TItem="string" TItemValue="string" DataSource="statusOptions" ItemLabel="s => StatusLabel(s)" @bind-Value="status" AllowClear Placeholder="全部状态" aria-label="状态" /></div> }
     <div class="eg-filter eg-filter-actions"><Button Type="ButtonType.Primary" OnClick="Apply">查询</Button><Button OnClick="Reset">重置</Button></div>
 </div>
 
@@ -25,6 +25,9 @@
     private readonly List<string> statusOptions = new() { "success", "failed" };
     public int Hours => hours; public string Model => model; public string Service => service; public string Provider => provider; public string Status => status; public string Keyword => keyword;
     protected override async Task OnInitializedAsync() { try { opts = await Http.GetFromJsonAsync<FilterOptions>("/admin/usage/filters"); } catch { opts = new(new(), new(), new()); } }
-    private Task Apply() => OnApply.InvokeAsync(new FilterValues(hours, model, service, provider, status, keyword));
+    private static string HourLabel(int value) => value > 24 ? $"最近 {value / 24} 天" : $"最近 {value} 小时";
+    private static string StatusLabel(string value) => value == "success" ? "成功" : "失败";
+
+    private Task Apply() => OnApply.InvokeAsync(new FilterValues(hours, model ?? "", service ?? "", provider ?? "", status ?? "", keyword ?? ""));
     private async Task Reset() { hours = 24; model = service = provider = status = keyword = ""; await Apply(); }
 }

@@ -1,0 +1,23 @@
+@* Files stay in the Blazor circuit. No temporary upload endpoint is needed. *@
+<span class="console-file">
+    <AntDesign.Button Disabled="@Disabled" Icon="upload" OnClick="Choose">@Label</AntDesign.Button>
+    <InputFile @ref="picker" OnChange="OnChange" accept="@Accept" disabled="@Disabled" hidden />
+</span>
+
+@code {
+    [Inject] private IJSRuntime JS { get; set; } = default!;
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string Accept { get; set; } = "";
+    [Parameter, EditorRequired] public EventCallback<InputFileChangeEventArgs> OnChange { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    private InputFile? picker;
+
+    private async Task Choose()
+    {
+        if (!Disabled && picker?.Element is { } input)
+        {
+            try { await JS.InvokeVoidAsync("egChooseFile", input); }
+            catch (JSDisconnectedException) { /* Page closed before the file picker opened. */ }
+        }
+    }
+}

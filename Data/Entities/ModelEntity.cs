@@ -15,6 +15,9 @@ namespace YuSwitch.Data.Entities;
 /// </summary>
 public class ModelEntity
 {
+    // Editing a detached model must retain pricing and capabilities outside this form.
+    internal ModelEntity CopyForEdit() => (ModelEntity)MemberwiseClone();
+
     public int Id { get; set; }
 
     public int ServiceId { get; set; }

@@ -63,7 +63,7 @@ main {
 
         .top-row .eg-status-pill .eg-mono { font-family: 'JetBrains Mono', monospace; }
 
-    .top-row .eg-theme-toggle {
+    .top-row ::deep .eg-theme-toggle {
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -78,7 +78,7 @@ main {
         transition: color 0.14s ease, border-color 0.14s ease;
     }
 
-        .top-row .eg-theme-toggle:hover {
+        .top-row ::deep .eg-theme-toggle:hover {
             color: var(--eg-primary);
             border-color: var(--eg-primary);
         }
@@ -126,8 +126,8 @@ main {
     min-width: 0;
 }
 
-.top-row .eg-theme-toggle:focus-visible,
-.rail-toggle:focus-visible,
+.top-row ::deep .eg-theme-toggle:focus-visible,
+::deep .rail-toggle:focus-visible,
 .navbar-brand:focus-visible {
     outline: 2px solid var(--eg-primary);
     outline-offset: 2px;
@@ -150,5 +150,5 @@ main {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .top-row .eg-theme-toggle { transition: none; }
+    .top-row ::deep .eg-theme-toggle { transition: none; }
 }

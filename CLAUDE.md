@@ -4,17 +4,17 @@
 
 ## 项目概述
 
-YuSwitch（禹枢）是一个 .NET 8 的 AI 模型网关：统一接入、切换与治理多种 AI 模型。
+YuSwitch（禹枢）是一个 .NET 10 的 AI 模型网关：统一接入、切换与治理多种 AI 模型。
 - **入站双协议**：OpenAI（`/v1/*`）、Anthropic（`/v1/messages`）、Responses API
 - **出站多上游**：OpenAI 兼容 + Anthropic/Claude，支持负载均衡、按优先级 failover、Sticky Session、模型别名映射
 - **管理界面**：Blazor Server（嵌入单文件 exe），含服务管理、API Key、用量统计、调用日志、路由追踪、实时订阅
-- **Windows 桌面壳**：WinForms + WebView2（仅 `net8.0-windows`），Linux/macOS 为 headless 服务
+- **Windows 桌面壳**：WinForms + WebView2（仅 `net10.0-windows`），Linux/macOS 为 headless 服务
 
 仓库：`github.com/geekwind/YuSwitch`（曾用名 easy-ai-gateway，重命名后由 GitHub 301 跳转，代码里不要再用旧名）。
 
 ## 技术栈与关键事实
 
-- **多目标框架**：`net8.0`（headless）+ `net8.0-windows`（桌面 GUI）。`csproj` 是双目标，**publish 必须 `-f` 指定 TFM**；`net8.0-windows` 下 `OutputType` 为 WinExe（双击无黑框）。
+- **多目标框架**：`net10.0`（headless）+ `net10.0-windows`（桌面 GUI）。`csproj` 是双目标，**publish 必须 `-f` 指定 TFM**；`net10.0-windows` 下 `OutputType` 为 WinExe（双击无黑框）。
 - **单文件发布**：`PublishSingleFile=true` 自包含。wwwroot + 编译生成的 scoped CSS（`YuSwitch.styles.css`）都通过 build manifest 内嵌；运行时若无磁盘 wwwroot，`Program.cs` 回退到 `ManifestEmbeddedFileProvider`。因此**单文件 exe 可以脱离目录单独拷贝运行**。
 - **数据存储**：SQLite（`simpleone.db`，默认 `Database:Path`，已 gitignore）。配置（服务/模型/Key/设置）存在 DB 而非 JSON，由 `ConfigService` 持有内存快照，写入后 `ReloadAsync()` 刷新，热路径不查库。
 - **CWD 锚定**：`Program.cs` 开头把工作目录 pin 到 exe 所在目录，确保 `logs/`、`simpleone.db` 在单文件临时解压目录下也能持久化。
@@ -35,7 +35,7 @@ YuSwitch（禹枢）是一个 .NET 8 的 AI 模型网关：统一接入、切换
 | `Services/` | `ConfigService`（配置快照）、`AppSettingsService`（运行设置/Key）、`AppVersionService`（版本）、`UsageService`、`ApiKeyLimiter`、`HealthProbeService`（后台健康探测）、`RealtimeNotificationService`、`ToastService`、`UiFormat` |
 | `Data/` | EF Core `AppDbContext` + `Entities/`（Service/Model/ApiKey/Setting/UsageLog） |
 | `Components/` | Blazor Server 管理界面（`Layout/`、`Pages/`、`Shared/`、scoped CSS `*.razor.css`） |
-| `Gui/` | `MainForm.cs`（仅 net8.0-windows 编译；WinForms + WebView2 窗口、托盘、单实例逻辑） |
+| `Gui/` | `MainForm.cs`（仅 net10.0-windows 编译；WinForms + WebView2 窗口、托盘、单实例逻辑） |
 | `wwwroot/` | 静态资源：`app.css`（全局主题/暗色模式变量）、`js/eg.js`（标题/favicon/主题/logo 注入） |
 | `tools/` | `gen_icon.py`：logo.png → icon.ico（16–256 多尺寸）+ favicon.png |
 | `docs/` | 架构图 `architecture.png`、流程图 `flow.png` |
@@ -63,15 +63,15 @@ YuSwitch（禹枢）是一个 .NET 8 的 AI 模型网关：统一接入、切换
 
 ```bash
 # 本地开发（Windows 桌面 GUI）
-dotnet run                                    # 等效 -f net8.0-windows，含 WinForms/WebView2 窗口
+dotnet run                                    # 等效 -f net10.0-windows，含 WinForms/WebView2 窗口
 dotnet run -- --headless                      # Windows 上强制 headless 服务
 
 # 纯 headless 构建 / 运行
-dotnet build -f net8.0
-dotnet run -f net8.0 --urls http://localhost:5078
+dotnet build -f net10.0
+dotnet run -f net10.0 --urls http://localhost:5078
 
 # 单文件发布（与 release.yml 参数一致；-f 必填）
-dotnet publish YuSwitch.csproj -c Release -f net8.0-windows -r win-x64 \
+dotnet publish YuSwitch.csproj -c Release -f net10.0-windows -r win-x64 \
   --self-contained true \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
   -p:EnableCompressionInSingleFile=true -p:DebugType=embedded \
@@ -91,7 +91,7 @@ dotnet publish YuSwitch.csproj -c Release -f net8.0-windows -r win-x64 \
 ## 容易踩的坑
 
 1. **Razor 里写版本号**：`v@expr` 会被当作邮箱地址字面量，必须写 `v@(expr)`。
-2. **publish 不指定 `-f`**：双目标 csproj 直接 `dotnet publish` 会报错，必须 `-f net8.0` 或 `-f net8.0-windows`。
+2. **publish 不指定 `-f`**：双目标 csproj 直接 `dotnet publish` 会报错，必须 `-f net10.0` 或 `-f net10.0-windows`。
 3. **命令行为参数**：`--headless`、`--restart-of <pid>` 必须在 `CreateBuilder` 前从 args 剥离（见 Program.cs 开头注释）。
 4. **DB 迁移（自更新兼容）**：`EnsureCreated` 只建全新库的 schema；对已存在库，新增列用 `AddColumnIfMissingAsync` 幂等迁移（Program.cs 启动块）。**只支持增量变更**——加新列/表/索引必须走幂等模式并在 Program.cs 登记，否则自动更新后的旧库启动会因 "no such column" 崩溃；改名/删列/改类型等破坏性变更不受支持。
 5. **不要给 "openai" HttpClient 加超时/重试**：超时与 failover 由 GatewayService 统一决策，见上文。

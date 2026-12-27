@@ -1359,6 +1359,7 @@ public static class AdminEndpoints
         Results.Json(gw.ServiceStates(), AdminJsonOpts);
 
     private static async Task<IResult> GetCallLogs(
+        [FromQuery] int? hours,
         [FromQuery] int limit,
         [FromQuery] int offset,
         [FromQuery] string? model,
@@ -1373,6 +1374,11 @@ public static class AdminEndpoints
         var off = Math.Max(0, offset);
         await using var db = await dbf.CreateDbContextAsync(ct);
         var qr = db.UsageLogs.AsNoTracking() as IQueryable<UsageLogEntity>;
+        if (hours is > 0)
+        {
+            var since = DateTime.Now.AddHours(-Math.Min(hours.Value, 24 * 365));
+            qr = qr.Where(l => l.Timestamp >= since);
+        }
         if (!string.IsNullOrWhiteSpace(model)) qr = qr.Where(l => l.Model == model);
         if (!string.IsNullOrWhiteSpace(service)) qr = qr.Where(l => l.ServiceName == service);
         if (!string.IsNullOrWhiteSpace(provider)) qr = qr.Where(l => l.ProviderType == provider);
@@ -1576,8 +1582,8 @@ public static class AdminEndpoints
             {
                 // Entry assembly = our app dll. Empty under single-file publish,
                 // but isDotnetHost is false there so this branch never runs.
-                var dll = System.Reflection.Assembly.GetEntryAssembly()?.Location;
-                if (string.IsNullOrEmpty(dll))
+                var dll = Path.Combine(AppContext.BaseDirectory, typeof(Program).Assembly.GetName().Name + ".dll");
+                if (!File.Exists(dll))
                     return Results.Json(new { ok = false, error = "无法确定应用程序集路径以重启。" }, AdminJsonOpts);
                 psi.ArgumentList.Add(dll);
             }

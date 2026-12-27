@@ -234,11 +234,25 @@ public class BillingAndAdminTests
             Assert.Equal(BillingPrecision.ToAtomicCny(1200m), charge.Cost); // 300 + 900
         }
 
-        var logsResp = await ExecuteAdminAsync("GetCallLogs", 50, 0, null, null, null, null, null, dbf, CancellationToken.None);
+        var logsResp = await ExecuteAdminAsync("GetCallLogs", null, 50, 0, null, null, null, null, null, dbf, CancellationToken.None);
         Assert.Equal(200, logsResp.StatusCode);
         var firstLog = JsonDocument.Parse(logsResp.Body).RootElement.GetProperty("items")[0];
         Assert.Equal(BillingPrecision.ToAtomicCny(1200m), firstLog.GetProperty("cost").GetInt64());
         Assert.Equal("charged", firstLog.GetProperty("billingStatus").GetString());
+
+        await using (var db = await dbf.CreateDbContextAsync())
+        {
+            var log = await db.UsageLogs.SingleAsync();
+            log.Timestamp = DateTime.Now.AddHours(-8);
+            await db.SaveChangesAsync();
+        }
+        foreach (var (hours, expected) in new[] { (6, 0), (24, 1) })
+        {
+            var filtered = await ExecuteAdminAsync("GetCallLogs", hours, 50, 0, null, null, null, null, null, dbf, CancellationToken.None);
+            using var json = JsonDocument.Parse(filtered.Body);
+            Assert.Equal(expected, json.RootElement.GetProperty("total").GetInt32());
+            Assert.Equal(expected, json.RootElement.GetProperty("items").GetArrayLength());
+        }
 
         // 4. ExportConfig & ImportConfig preserve pricing fields
         var exportResp = await ExecuteAdminAsync("ExportConfig", dbf, settings);

@@ -8,16 +8,16 @@
     <base href="/" />
     <link rel="stylesheet" href="bootstrap/bootstrap.min.css" />
     <link href="_content/AntDesign/css/ant-design-blazor.css" rel="stylesheet" />
-    <link rel="stylesheet" href="app.css?v=5" />
+    <link rel="stylesheet" href="app.css?v=7" />
     @* Apply the stored theme before first paint (light is the default) so the
        page doesn't flash the wrong theme. (eg.js loads at the end of body —
        too late for this.) *@
     <script>try { document.documentElement.setAttribute('data-theme', localStorage.getItem('eg-theme') === 'dark' ? 'dark' : 'light'); if (localStorage.getItem('eg-rail') === 'collapsed') document.documentElement.setAttribute('data-rail', 'collapsed'); } catch (e) { }</script>
     @* YuSwitch.styles.css is auto-generated scoped CSS; load conditionally
        so single-file exe (embedded assets, no scoped CSS manifest) doesn't 404. *@
-    <link rel="stylesheet" href="YuSwitch.styles.css?v=5" onerror="this.remove()" />
+    <link rel="stylesheet" href="YuSwitch.styles.css?v=7" onerror="this.remove()" />
     <link rel="icon" type="image/png" href="favicon.png" />
-    <HeadOutlet />
+    <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 
 <body>
@@ -25,7 +25,7 @@
     <AntDesign.AntContainer @rendermode="InteractiveServer" />
     <script src="_framework/blazor.web.js"></script>
     <script src="_content/AntDesign/js/ant-design-blazor.js"></script>
-    <script src="js/eg.js?v=4"></script>
+    <script src="js/eg.js?v=6"></script>
 </body>
 
 </html>

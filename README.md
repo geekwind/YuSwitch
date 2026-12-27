@@ -1,8 +1,8 @@
 # YuSwitch
 
-> 基于 .NET 8 的 AI 模型网关 —— 统一接入多家大模型，对外提供 OpenAI / Anthropic 双规范兼容接口，内置 Blazor Server 管理界面，单文件无依赖运行。
+> 基于 .NET 10 的 AI 模型网关 —— 统一接入多家大模型，对外提供 OpenAI / Anthropic 双规范兼容接口，内置 Blazor Server 管理界面，单文件无依赖运行。
 
-[![.NET](https://img.shields.io/badge/.NET-8.0-512BD4)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-10.0-512BD4)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-win%7Clinux%7Cosx-lightgrey)](#)
 [![Release](https://img.shields.io/badge/release-single--file-success)](https://github.com/geekwind/YuSwitch/releases)
 [![License](https://img.shields.io/badge/license-MIT-green)](#)
@@ -242,23 +242,38 @@ chmod +x YuSwitch && ./YuSwitch
 
 ### 从源码运行
 
-项目为多目标（`net8.0` headless / `net8.0-windows` 桌面 GUI），`dotnet run` 需指定框架：
+使用 .NET 10 SDK。Windows 单文件版已用 SDK 10.0.405 和运行时 10.0.16 验证。项目为多目标（`net10.0` headless / `net10.0-windows` 桌面 GUI），`dotnet run` 需指定框架。
 
 ```bash
 # Windows 桌面模式（WebView2 窗口 + 托盘）
-dotnet run -f net8.0-windows
+dotnet run -f net10.0-windows
 
 # headless 模式（任意平台；Windows 上也可用 --headless 强制无窗口）
-dotnet run -f net8.0 -- --urls "http://localhost:5078"
+dotnet run -f net10.0 -- --urls "http://localhost:5078"
 ```
 
 ### 初始配置
 
 1. 启动后访问 **http://localhost:5078**
-2. 首页点击「初始化示例配置」创建占位服务
-3. 进入「服务管理」编辑服务，填入你的真实上游地址和 API Key
-4. 点击「发现模型」自动拉取上游可用模型
-5. 启用服务后即可调用
+2. 打开「服务管理」→「新建服务」，填写上游地址和 API Key，保存并启用
+3. 点击服务行的「模型」，添加模型或通过「发现模型」拉取上游可用模型
+4. 在「API Key」中创建客户端密钥，需要按用户计费时同时选择用户和分组
+5. 打开「接口测试」，选择客户端密钥和模型试发请求
+
+### 界面开发与测试
+
+管理控制台使用 Ant Design Blazor 1.6.2。登录页和用户门户使用独立的 React Ant Design 构建，避免匿名浏览器依赖管理员的 Blazor 连接。仓库包含编译后的本地静态资源，普通构建无须安装 Node.js。
+
+修改 `Frontend/public.jsx` 或 `Frontend/public.css` 后，先执行以下命令，并将生成的 `wwwroot/js/public.*` 与源码一起提交。
+
+```bash
+npm --prefix Frontend ci
+npm --prefix Frontend run build
+dotnet build YuSwitch.csproj
+dotnet test Tests/YuSwitch.Tests/YuSwitch.Tests.csproj
+```
+
+[浏览器回归说明](Tests/Browser/README.md)覆盖独立发布包、页面截图和本地模拟上游。
 
 ### 调用
 
@@ -392,10 +407,10 @@ builder.Services.AddDbContextFactory<AppDbContext>(opt =>
 
 | 组件 | 技术 |
 |---|---|
-| 运行时 | .NET 8 (LTS) |
-| Web 框架 | ASP.NET Core 8 Minimal API |
-| UI | Blazor Server (SignalR 实时) |
-| ORM | EF Core 8 (SQLite / PostgreSQL) |
+| 运行时 | .NET 10 (LTS) |
+| Web 框架 | ASP.NET Core 10 Minimal API |
+| UI | Blazor Server、Ant Design Blazor 1.6.2、React Ant Design 5 |
+| ORM | EF Core 10 (SQLite) |
 | 日志 | Serilog (文件滚动) |
 | HTTP 容错 | 网关层自适应故障转移 + 熔断（无隐藏重试） |
 | JSON | System.Text.Json (snake_case) |
@@ -414,7 +429,7 @@ MIT
 
 ```bash
 dotnet publish YuSwitch.csproj \
-  -c Release -f net8.0-windows -r win-x64 --self-contained \
+  -c Release -f net10.0-windows -r win-x64 --self-contained \
   -p:PublishSingleFile=true \
   -p:IncludeNativeLibrariesForSelfExtract=true \
   -p:EnableCompressionInSingleFile=true \
@@ -424,8 +439,8 @@ dotnet publish YuSwitch.csproj \
 产物为单个 `YuSwitch.exe`（约 100MB，含 .NET 运行时 + Blazor 静态资源嵌入），无需安装 .NET 即可运行。
 
 支持的目标平台（RID 与目标框架 `-f` 对应）：
-- `win-x64` / `win-arm64` → `-f net8.0-windows`（桌面 GUI + 网关）
-- `linux-x64` / `linux-arm64` / `osx-x64` / `osx-arm64` → `-f net8.0`（headless 网关）
+- `win-x64` / `win-arm64` → `-f net10.0-windows`（桌面 GUI + 网关）
+- `linux-x64` / `linux-arm64` / `osx-x64` / `osx-arm64` → `-f net10.0`（headless 网关）
 
 ### GitHub Actions 自动发布
 

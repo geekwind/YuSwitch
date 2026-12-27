@@ -1,12 +1,6 @@
-// YuSwitch UI helpers: dynamic document title + favicon driven by saved settings.
-window.egSetTitle = function (name, subtitle) {
-    const base = name && name.trim() ? name.trim() : 'YuSwitch';
-    // Keep the current page-specific suffix ("· 仪表盘" etc.) if present.
-    const current = document.title;
-    const idx = current.indexOf('·');
-    let suffix = idx >= 0 ? current.substring(idx) : '';
-    suffix = suffix.replace(/^·\s*/, '');           // normalize to "· xxx"
-    document.title = base + (suffix ? ' · ' + suffix : (subtitle ? ' · ' + subtitle : ''));
+window.egChooseFile = function (input) {
+    input.value = "";
+    input.click();
 };
 
 window.egSetFavicon = function (logoType, logoValue, appName) {

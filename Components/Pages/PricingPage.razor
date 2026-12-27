@@ -3,7 +3,6 @@
 @inject HttpClient Http
 @inject AppSettingsService Settings
 @inject ToastService Toasts
-@inject IJSRuntime JS
 @using YuSwitch.Services
 
 <PageTitle>模型定价</PageTitle>
@@ -14,10 +13,10 @@
         <p class="eg-sub">全局标准价目表（兜底价格库）+ 服务商模型覆盖定价；所有报价均自动折算人民币元与美元 (1 USD = ¥@Settings.UsdToCnyRate)</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-        <div class="eg-segmented" role="tablist" aria-label="定价视图">
-            <button type="button" role="tab" aria-selected="@(tab == "catalog")" class="btn @(tab == "catalog" ? "on" : "")" @onclick='() => tab = "catalog"'>全局价目表</button>
-            <button type="button" role="tab" aria-selected="@(tab == "service")" class="btn @(tab == "service" ? "on" : "")" @onclick='() => tab = "service"'>服务商模型覆盖</button>
-        </div>
+        <AntDesign.Tabs @bind-ActiveKey="tab" Class="console-tabs" Animated="false">
+            <AntDesign.TabPane Key="catalog"><TabTemplate>全局价目表</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="service"><TabTemplate>服务商模型覆盖</TabTemplate></AntDesign.TabPane>
+        </AntDesign.Tabs>
         @if (tab == "catalog")
         {
             <AntDesign.Button Type="ButtonType.Default" Size="ButtonSize.Small" OnClick="OpenImport"><YuSwitch.Components.Shared.Icon Name="download-simple" Size="13" /> 导入 LiteLLM JSON</AntDesign.Button>
@@ -26,356 +25,401 @@
     </div>
 </div>
 
-<div class="alert alert-info py-2 small mb-3">
-    <strong>三层定价解析链：</strong>服务商模型独立定价（非 0 时优先） → <strong>全局标准价目表</strong> → 内置兜底。单价直接填<strong>元 / 1M tokens</strong>（CNY）或<strong>美元 / 1M tokens</strong>（USD），内部按 <strong>10 位小数</strong>精确结算（与 sub2api 一致）。
-</div>
+<AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small mb-3">
+    <MessageTemplate><strong>三层定价解析链：</strong>服务商模型独立定价（非 0 时优先） → <strong>全局标准价目表</strong> → 内置兜底。单价直接填<strong>元 / 1M tokens</strong>（CNY）或<strong>美元 / 1M tokens</strong>（USD），内部按 <strong>10 位小数</strong>精确结算（与 sub2api 一致）。</MessageTemplate>
+</AntDesign.Alert>
 
 @if (tab == "catalog")
 {
-    <div class="card mb-3">
-        <div class="card-header">新增 / 更新全局标准模型价格</div>
-        <div class="card-body">
-            <div class="row g-2 align-items-end">
-                <div class="col-6 col-md-2">
+    <AntDesign.Card Class="mb-3">
+        <TitleTemplate>新增 / 更新全局标准模型价格</TitleTemplate>
+        <ChildContent>
+            <div class="catalog-grid">
+                <div class="wide">
                     <label class="form-label small" for="catModel">模型名 / 前缀<span class="eg-req">*</span></label>
-                    <input id="catModel" class="form-control form-control-sm @(catFieldErrors.ContainsKey("modelName") ? "is-invalid" : "")" aria-describedby="catModelError" aria-invalid="@(catFieldErrors.ContainsKey("modelName"))" placeholder="如 gpt-5.4" required @bind="catModel" />
+                    <AntDesign.Input Id="catModel" Class="@(catFieldErrors.ContainsKey("modelName") ? "is-invalid" : "")" aria-describedby="catModelError" aria-invalid="@(catFieldErrors.ContainsKey("modelName"))" Placeholder="如 gpt-5.4" required="true" @bind-Value="catModel" />
                     @if (catFieldErrors.TryGetValue("modelName", out var modelErr)) { <div class="invalid-feedback d-block" id="catModelError">@modelErr</div> }
                 </div>
-                <div class="col-6 col-md-1">
-                    <label class="form-label small" for="catCurrency">币种</label>
-                    <select id="catCurrency" class="form-select form-select-sm" @bind="catCurrency">
-                        <option value="USD">USD</option>
-                        <option value="CNY">CNY</option>
-                    </select>
+                <div>
+                    <label class="form-label small" for="catCurrency_list">币种</label>
+                    <AntDesign.Select TItemValue="string" TItem="string" Id="catCurrency" @bind-Value="catCurrency">
+                        <SelectOptions>
+                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("USD")" Label="USD" />
+                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("CNY")" Label="CNY" />
+                        </SelectOptions>
+                    </AntDesign.Select>
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catIn">输入/1M</label>
-                    <input id="catIn" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catIn" />
+                <div>
+                    <label class="form-label small" for="catIn_input">输入/1M</label>
+                    <AntDesign.InputNumber Id="catIn" Step="@(0.01m)" Min="0" @bind-Value="catIn" />
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catOut">输出/1M</label>
-                    <input id="catOut" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catOut" />
+                <div>
+                    <label class="form-label small" for="catOut_input">输出/1M</label>
+                    <AntDesign.InputNumber Id="catOut" Step="@(0.01m)" Min="0" @bind-Value="catOut" />
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catCacheRead">缓存读/1M</label>
-                    <input id="catCacheRead" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catCacheRead" />
+                <div>
+                    <label class="form-label small" for="catCacheRead_input">缓存读/1M</label>
+                    <AntDesign.InputNumber Id="catCacheRead" Step="@(0.01m)" Min="0" @bind-Value="catCacheRead" />
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catCacheCreate">缓存写/1M</label>
-                    <input id="catCacheCreate" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catCacheCreate" />
+                <div>
+                    <label class="form-label small" for="catCacheCreate_input">缓存写/1M</label>
+                    <AntDesign.InputNumber Id="catCacheCreate" Step="@(0.01m)" Min="0" @bind-Value="catCacheCreate" />
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catReason">推理/1M</label>
-                    <input id="catReason" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catReason" />
+                <div>
+                    <label class="form-label small" for="catReason_input">推理/1M</label>
+                    <AntDesign.InputNumber Id="catReason" Step="@(0.01m)" Min="0" @bind-Value="catReason" />
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catPerImg" title="每张图片单价（如 dall-e-3）">图片/张</label>
-                    <input id="catPerImg" class="form-control form-control-sm" type="number" step="0.001" min="0" @bind="catPerImg" />
+                <div>
+                    <label class="form-label small" for="catPerImg_input" title="每张图片单价（如 dall-e-3）">图片/张</label>
+                    <AntDesign.InputNumber Id="catPerImg" Step="@(0.001m)" Min="0" @bind-Value="catPerImg" />
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catPer1MChars" title="TTS 每百万字符单价">语音字/1M</label>
-                    <input id="catPer1MChars" class="form-control form-control-sm" type="number" step="0.01" min="0" @bind="catPer1MChars" />
+                <div>
+                    <label class="form-label small" for="catPer1MChars_input" title="TTS 每百万字符单价">语音字/1M</label>
+                    <AntDesign.InputNumber Id="catPer1MChars" Step="@(0.01m)" Min="0" @bind-Value="catPer1MChars" />
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catPerAudMin" title="ASR/翻译每分钟单价">音频/分</label>
-                    <input id="catPerAudMin" class="form-control form-control-sm" type="number" step="0.001" min="0" @bind="catPerAudMin" />
+                <div>
+                    <label class="form-label small" for="catPerAudMin_input" title="ASR/翻译每分钟单价">音频/分</label>
+                    <AntDesign.InputNumber Id="catPerAudMin" Step="@(0.001m)" Min="0" @bind-Value="catPerAudMin" />
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label small" for="catLcThreshold">长文阈值</label>
-                    <input id="catLcThreshold" class="form-control form-control-sm" type="number" min="0" @bind="catLcThreshold" />
+                <div>
+                    <label class="form-label small" for="catLcThreshold_input">长文阈值</label>
+                    <AntDesign.InputNumber Id="catLcThreshold" Min="0" @bind-Value="catLcThreshold" />
                 </div>
-                <div class="col-8 col-md-1">
-                    <label class="form-label small" for="catLcIn">长文入×/出×</label>
+                <div class="wide">
+                    <label class="form-label small" for="catLcIn_input">长文入×/出×</label>
                     <div class="d-flex gap-1">
-                        <input id="catLcIn" class="form-control form-control-sm" type="number" step="0.1" min="1" aria-label="长上下文输入倍率" @bind="catLcIn" />
-                        <input id="catLcOut" class="form-control form-control-sm" type="number" step="0.1" min="1" aria-label="长上下文输出倍率" @bind="catLcOut" />
+                        <AntDesign.InputNumber Id="catLcIn" Step="@(0.1m)" Min="1" aria-label="长上下文输入倍率" @bind-Value="catLcIn" />
+                        <label class="visually-hidden" for="catLcOut_input">长上下文输出倍率</label>
+                        <AntDesign.InputNumber Id="catLcOut" Step="@(0.1m)" Min="1" aria-label="长上下文输出倍率" @bind-Value="catLcOut" />
                     </div>
                 </div>
-                <div class="col-12 col-md-2">
-                    <button class="btn btn-sm btn-primary w-100" disabled="@saving" @onclick="AddCatalog">保存至价目表</button>
+                <div>
+                    <AntDesign.Button Disabled="@saving" OnClick="AddCatalog" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="w-100">保存至价目表</AntDesign.Button>
                 </div>
             </div>
-        </div>
-    </div>
+        </ChildContent>
+    </AntDesign.Card>
 
     <div class="mb-2">
-        <input class="form-control" style="max-width:280px" placeholder="搜索价目表模型..." aria-label="搜索价目表模型" @bind="catSearch" @bind:event="oninput" />
+        <AntDesign.Input Style="max-width:280px" Placeholder="搜索价目表模型..." aria-label="搜索价目表模型" @bind-Value="catSearch" BindOnInput="true" AllowClear="true" />
     </div>
 
     @if (catalog is null)
     {
-        <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+        <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 加载中...</p>
     }
     else
     {
-        <div class="card">
+        <AntDesign.Card Class="console-table-card">
             <div class="table-responsive">
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>模型名</th>
-                            <th>原币种</th>
-                            <th>输入/1M (折¥)</th>
-                            <th>输出/1M (折¥)</th>
-                            <th>缓存读/写</th>
-                            <th>推理/1M</th>
-                            <th>媒体按量 (图/字/分)</th>
-                            <th>长上下文梯阶</th>
-                            <th class="text-end">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var c in FilteredCatalog)
-                        {
-                            <tr>
-                                <td class="font-monospace"><span class="eg-cell-primary eg-truncate" title="@c.ModelName" tabindex="0">@c.ModelName</span></td>
-                                <td><span class="badge bg-secondary">@c.Currency</span></td>
-                                <td class="font-monospace">@FormatWithCny(c.InputPricePer1M, c.Currency)</td>
-                                <td class="font-monospace">@FormatWithCny(c.OutputPricePer1M, c.Currency)</td>
-                                <td class="font-monospace small">@c.CacheReadPricePer1M / @c.CacheCreationPricePer1M</td>
-                                <td class="font-monospace">@c.ReasoningPricePer1M</td>
-                                <td class="font-monospace small">
-                                    @(c.PricePerImage > 0 || c.PricePer1MChars > 0 || c.PricePerAudioMinute > 0
-                                        ? $"图:{c.PricePerImage} 字:{c.PricePer1MChars} 分:{c.PricePerAudioMinute}"
-                                        : "-")
-                                </td>
-                                <td class="font-monospace small">
-                                    @(c.LongContextThreshold > 0 ? $">{UiFormat.N(c.LongContextThreshold)} ({c.LongContextInputMultiplier}x/{c.LongContextOutputMultiplier}x)" : "-")
-                                </td>
-                                <td class="text-end">
-                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => FillCatalogForm(c)">载入编辑</button>
-                                    <button class="btn btn-sm btn-outline-danger ms-2" @onclick="() => DeleteCatalog(c.Id)">删除</button>
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                <AntDesign.Table DataSource="@(FilteredCatalog)" Size="AntDesign.TableSize.Small" PageSize="15" ScrollX="max-content">
+                    <ChildContent Context="c">
+                        <AntDesign.ActionColumn Title="模型名">
+                            <div class="font-monospace">
+                                <span class="eg-cell-primary eg-truncate" title="@c.ModelName" tabindex="0">@c.ModelName</span>
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="原币种">
+                            <AntDesign.Tag Color="@("default")">@c.Currency</AntDesign.Tag>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="输入/1M (折¥)">
+                            <div class="font-monospace">
+                                @FormatWithCny(c.InputPricePer1M, c.Currency)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="输出/1M (折¥)">
+                            <div class="font-monospace">
+                                @FormatWithCny(c.OutputPricePer1M, c.Currency)
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="缓存读/写">
+                            <div class="font-monospace small">
+                                @c.CacheReadPricePer1M / @c.CacheCreationPricePer1M
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="推理/1M">
+                            <div class="font-monospace">
+                                @c.ReasoningPricePer1M
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="媒体按量 (图/字/分)">
+                            <div class="font-monospace small">
+                                @(c.PricePerImage > 0 || c.PricePer1MChars > 0 || c.PricePerAudioMinute > 0
+                                    ? $"图:{c.PricePerImage} 字:{c.PricePer1MChars} 分:{c.PricePerAudioMinute}"
+                                    : "-")
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="长上下文梯阶">
+                            <div class="font-monospace small">
+                                @(c.LongContextThreshold > 0 ? $">{UiFormat.N(c.LongContextThreshold)} ({c.LongContextInputMultiplier}x/{c.LongContextOutputMultiplier}x)" : "-")
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
+                            <AntDesign.Button OnClick="() => FillCatalogForm(c)" Size="AntDesign.ButtonSize.Small">载入编辑</AntDesign.Button>
+                            <AntDesign.Button OnClick="() => DeleteCatalog(c.Id)" Danger="true" Size="AntDesign.ButtonSize.Small" Class="ms-2">删除</AntDesign.Button>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             </div>
-        </div>
+        </AntDesign.Card>
     }
 }
 else
 {
     <div class="d-flex gap-2 mb-3 align-items-center flex-wrap">
-        <input class="form-control" style="max-width:280px" placeholder="搜索模型名或服务名..." aria-label="搜索模型名或服务名" @bind="search" @bind:event="oninput" />
-        <select class="form-select" style="max-width:220px" aria-label="按服务筛选" @bind="serviceFilter">
-            <option value="">全部服务</option>
-            @foreach (var s in ServiceNames)
-            {
-                <option value="@s">@s</option>
-            }
-        </select>
+        <AntDesign.Input Style="max-width:280px" Placeholder="搜索模型名或服务名..." aria-label="搜索模型名或服务名" @bind-Value="search" BindOnInput="true" AllowClear="true" />
+        <AntDesign.Select TItemValue="string" TItem="string" Style="max-width:220px" aria-label="按服务筛选" @bind-Value="serviceFilter">
+            <SelectOptions>
+                <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@string.Empty" Label="全部服务" />
+                @foreach (var s in ServiceNames)
+                {
+                    <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@s" Label="@s" />
+                }
+            </SelectOptions>
+        </AntDesign.Select>
     </div>
 
     @if (models is null)
     {
-        <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+        <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 加载中...</p>
     }
     else if (Filtered.Count == 0)
     {
-        <div class="alert alert-info">暂无模型记录，请先在「服务管理」中添加服务与模型。</div>
+        <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert">
+            <MessageTemplate>暂无模型记录，请先在「服务管理」中添加服务与模型。</MessageTemplate>
+        </AntDesign.Alert>
     }
     else
     {
-        <div class="card">
+        <AntDesign.Card Class="console-table-card">
             <div class="table-responsive">
-                <table class="ant-table ant-table-small ant-table-hover align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>服务</th>
-                            <th>模型名称</th>
-                            <th style="width:100px">售价入/1M</th>
-                            <th style="width:100px">售价出/1M</th>
-                            <th style="width:100px">进价入/1M</th>
-                            <th style="width:100px">进价出/1M</th>
-                            <th style="width:90px">缓存读/1M</th>
-                            <th style="width:90px">缓存写/1M</th>
-                            <th style="width:90px">推理/1M</th>
-                            <th style="width:120px">图/字1M/音分</th>
-                            <th style="width:90px">长文阈值</th>
-                            <th style="width:76px">售价币种</th>
-                            <th style="width:76px">进价币种</th>
-                            <th style="width:52px">启用</th>
-                            <th style="width:116px" class="text-end">操作</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var m in Filtered)
-                        {
-                            var isEditing = editingId == m.Id;
-                            var usesCat = m.InputPricePer1M == 0 && m.OutputPricePer1M == 0 && m.CacheReadPricePer1M == 0 && m.CacheCreationPricePer1M == 0 && m.ReasoningPricePer1M == 0 && m.PricePerImage == 0 && m.PricePer1MChars == 0 && m.PricePerAudioMinute == 0;
-                            var hasUpPrice = m.UpstreamInputPricePer1M > 0 || m.UpstreamOutputPricePer1M > 0 || m.UpstreamCacheReadPricePer1M > 0 || m.UpstreamCacheCreationPricePer1M > 0 || m.UpstreamReasoningPricePer1M > 0;
-                            <tr>
-                                <td>
-                                    <span class="eg-cell-primary eg-truncate d-block" title="@m.ServiceName" tabindex="0">@m.ServiceName</span>
-                                    <small class="text-muted d-block">@m.ProviderType</small>
-                                </td>
-                                <td>
-                                    <span class="font-monospace eg-truncate" title="@m.ModelName" tabindex="0">@m.ModelName</span>
-                                    @if (usesCat && !isEditing)
-                                    { <span class="badge bg-info ms-1">售价用全局表</span> }
-                                    @if (!string.IsNullOrEmpty(m.UpstreamModel) && m.UpstreamModel != m.ModelName)
-                                    { <small class="text-muted d-block">↳ @m.UpstreamModel</small> }
-                                </td>
-                                @if (isEditing)
+                <AntDesign.Table DataSource="@(Filtered)" Size="AntDesign.TableSize.Small" PageSize="15" ScrollX="max-content">
+                    <ChildContent Context="m">
+                        <AntDesign.ActionColumn Title="服务">
+                            <span class="eg-cell-primary eg-truncate d-block" title="@m.ServiceName" tabindex="0">@m.ServiceName</span>
+                            <small class="text-muted d-block">@m.ProviderType</small>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="模型名称">
+                            <span class="font-monospace eg-truncate" title="@m.ModelName" tabindex="0">@m.ModelName</span>
+                            @if (UsesCatalog(m) && editingId != m.Id)
+                            { <AntDesign.Tag Color="@("blue")">售价用全局表</AntDesign.Tag> }
+                            @if (!string.IsNullOrEmpty(m.UpstreamModel) && m.UpstreamModel != m.ModelName)
+                            { <small class="text-muted d-block">↳ @m.UpstreamModel</small> }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="售价入/1M">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.InputNumber Step="@(0.0001m)" Min="0" title="系统售价(留0=用全局表)" aria-label="@RowLabel(m.ModelName, "售价输入/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("inputPricePer1M"))" @bind-Value="editRow.InputPricePer1M" />
+                            }
+                            else
+                            {
+                                @FormatWithCny(m.InputPricePer1M, m.Currency)
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="售价出/1M">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.InputNumber Step="@(0.0001m)" Min="0" title="系统售价(留0=用全局表)" aria-label="@RowLabel(m.ModelName, "售价输出/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("outputPricePer1M"))" @bind-Value="editRow.OutputPricePer1M" />
+                            }
+                            else
+                            {
+                                @FormatWithCny(m.OutputPricePer1M, m.Currency)
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="进价入/1M">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.InputNumber Step="@(0.0001m)" Min="0" title="上游采购进价(留0=按成本倍率)" aria-label="@RowLabel(m.ModelName, "进价输入/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("upstreamInputPricePer1M"))" @bind-Value="editRow.UpstreamInputPricePer1M" />
+                            }
+                            else
+                            {
+                                @(HasUpstreamPrice(m) ? FormatWithCny(m.UpstreamInputPricePer1M, string.IsNullOrEmpty(m.UpstreamCurrency) ? m.Currency : m.UpstreamCurrency) : "(按倍率)")
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="进价出/1M">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.InputNumber Step="@(0.0001m)" Min="0" title="上游采购进价(留0=按成本倍率)" aria-label="@RowLabel(m.ModelName, "进价输出/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("upstreamOutputPricePer1M"))" @bind-Value="editRow.UpstreamOutputPricePer1M" />
+                            }
+                            else
+                            {
+                                @(HasUpstreamPrice(m) ? FormatWithCny(m.UpstreamOutputPricePer1M, string.IsNullOrEmpty(m.UpstreamCurrency) ? m.Currency : m.UpstreamCurrency) : "(按倍率)")
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="缓存读/1M">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.InputNumber Step="@(0.0001m)" Min="0" aria-label="@RowLabel(m.ModelName, "缓存读/1M")" @bind-Value="editRow.CacheReadPricePer1M" />
+                            }
+                            else
+                            {
+                                @m.CacheReadPricePer1M
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="缓存写/1M">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.InputNumber Step="@(0.0001m)" Min="0" aria-label="@RowLabel(m.ModelName, "缓存写/1M")" @bind-Value="editRow.CacheCreationPricePer1M" />
+                            }
+                            else
+                            {
+                                @m.CacheCreationPricePer1M
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="推理/1M">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.InputNumber Step="@(0.0001m)" Min="0" aria-label="@RowLabel(m.ModelName, "推理/1M")" @bind-Value="editRow.ReasoningPricePer1M" />
+                            }
+                            else
+                            {
+                                @m.ReasoningPricePer1M
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="图/字1M/音分">
+                            @if (editingId == m.Id)
+                            {
+                                <div class="d-flex gap-1">
+                                    <AntDesign.InputNumber Step="@(0.001m)" Min="0" title="图片/张" aria-label="@RowLabel(m.ModelName, "图片/张")" @bind-Value="editRow.PricePerImage" />
+                                    <AntDesign.InputNumber Step="@(0.01m)" Min="0" title="字符/1M" aria-label="@RowLabel(m.ModelName, "字符/1M")" @bind-Value="editRow.PricePer1MChars" />
+                                    <AntDesign.InputNumber Step="@(0.001m)" Min="0" title="音频/分" aria-label="@RowLabel(m.ModelName, "音频/分")" @bind-Value="editRow.PricePerAudioMinute" />
+                                </div>
+                            }
+                            else
+                            {
+                                @(m.PricePerImage > 0 || m.PricePer1MChars > 0 || m.PricePerAudioMinute > 0 ? $"{m.PricePerImage}/{m.PricePer1MChars}/{m.PricePerAudioMinute}" : "-")
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="长文阈值">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.InputNumber Min="0" aria-label="@RowLabel(m.ModelName, "长文阈值")" aria-invalid="@(rowFieldErrors.ContainsKey("longContextThreshold"))" @bind-Value="editRow.LongContextThreshold" />
+                            }
+                            else
+                            {
+                                @(m.LongContextThreshold > 0 ? $">{UiFormat.N(m.LongContextThreshold)}" : "-")
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="售价币种">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.Select TItemValue="string" TItem="string" aria-label="@RowLabel(m.ModelName, "售价币种")" @bind-Value="editRow.Currency">
+                                    <SelectOptions>
+                                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("USD")" Label="USD" />
+                                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("CNY")" Label="CNY" />
+                                    </SelectOptions>
+                                </AntDesign.Select>
+                            }
+                            else
+                            {
+                                <small class="text-muted">@m.Currency</small>
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="进价币种">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.Select TItemValue="string" TItem="string" aria-label="@RowLabel(m.ModelName, "进价币种")" @bind-Value="editRow.UpstreamCurrency">
+                                    <SelectOptions>
+                                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@string.Empty" Label="同售价" />
+                                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("USD")" Label="USD" />
+                                        <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("CNY")" Label="CNY" />
+                                    </SelectOptions>
+                                </AntDesign.Select>
+                            }
+                            else
+                            {
+                                <small class="text-muted">@(string.IsNullOrEmpty(m.UpstreamCurrency) ? "同售价" : m.UpstreamCurrency)</small>
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="启用">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.Switch aria-label="@RowLabel(m.ModelName, "启用")" @bind-Checked="editRow.Enabled" />
+                            }
+                            else
+                            {
+                                @if (m.Enabled) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> } else { <AntDesign.Tag Color="@("default")">停</AntDesign.Tag> }
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
+                            @if (editingId == m.Id)
+                            {
+                                <AntDesign.Button Disabled="@saving" OnClick="SaveEdit" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="me-1">保存</AntDesign.Button>
+                                <AntDesign.Button OnClick="() => editingId = 0" Size="AntDesign.ButtonSize.Small">取消</AntDesign.Button>
+                                @if (rowFieldErrors.Count > 0)
                                 {
-                                    var row = m.ModelName;
-                                    var svc = m.ServiceName;
-                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" title="系统售价(留0=用全局表)" aria-label="@RowLabel(row, "售价输入/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("inputPricePer1M"))" @bind="editRow.InputPricePer1M" /></td>
-                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" title="系统售价(留0=用全局表)" aria-label="@RowLabel(row, "售价输出/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("outputPricePer1M"))" @bind="editRow.OutputPricePer1M" /></td>
-                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" title="上游采购进价(留0=按成本倍率)" aria-label="@RowLabel(row, "进价输入/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("upstreamInputPricePer1M"))" @bind="editRow.UpstreamInputPricePer1M" /></td>
-                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" title="上游采购进价(留0=按成本倍率)" aria-label="@RowLabel(row, "进价输出/1M")" aria-invalid="@(rowFieldErrors.ContainsKey("upstreamOutputPricePer1M"))" @bind="editRow.UpstreamOutputPricePer1M" /></td>
-                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" aria-label="@RowLabel(row, "缓存读/1M")" @bind="editRow.CacheReadPricePer1M" /></td>
-                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" aria-label="@RowLabel(row, "缓存写/1M")" @bind="editRow.CacheCreationPricePer1M" /></td>
-                                    <td><input class="form-control form-control-sm" type="number" step="0.0001" min="0" aria-label="@RowLabel(row, "推理/1M")" @bind="editRow.ReasoningPricePer1M" /></td>
-                                    <td>
-                                        <div class="d-flex gap-1">
-                                            <input class="form-control form-control-sm" type="number" step="0.001" min="0" title="图片/张" aria-label="@RowLabel(row, "图片/张")" @bind="editRow.PricePerImage" />
-                                            <input class="form-control form-control-sm" type="number" step="0.01" min="0" title="字符/1M" aria-label="@RowLabel(row, "字符/1M")" @bind="editRow.PricePer1MChars" />
-                                            <input class="form-control form-control-sm" type="number" step="0.001" min="0" title="音频/分" aria-label="@RowLabel(row, "音频/分")" @bind="editRow.PricePerAudioMinute" />
-                                        </div>
-                                    </td>
-                                    <td><input class="form-control form-control-sm" type="number" min="0" aria-label="@RowLabel(row, "长文阈值")" aria-invalid="@(rowFieldErrors.ContainsKey("longContextThreshold"))" @bind="editRow.LongContextThreshold" /></td>
-                                    <td>
-                                        <select class="form-select form-select-sm" aria-label="@RowLabel(row, "售价币种")" @bind="editRow.Currency">
-                                            <option value="USD">USD</option>
-                                            <option value="CNY">CNY</option>
-                                        </select>
-                                    </td>
-                                    <td>
-                                        <select class="form-select form-select-sm" aria-label="@RowLabel(row, "进价币种")" @bind="editRow.UpstreamCurrency">
-                                            <option value="">同售价</option>
-                                            <option value="USD">USD</option>
-                                            <option value="CNY">CNY</option>
-                                        </select>
-                                    </td>
-                                    <td><input type="checkbox" class="form-check-input" aria-label="@RowLabel(row, "启用")" @bind="editRow.Enabled" /></td>
-                                    <td class="text-end text-nowrap">
-                                        <button class="btn btn-sm btn-primary me-1" disabled="@saving" @onclick="SaveEdit">保存</button>
-                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => editingId = 0">取消</button>
-                                        @if (rowFieldErrors.Count > 0)
-                                        {
-                                            <div class="invalid-feedback d-block text-start" role="alert">@(string.Join("；", rowFieldErrors.Values))</div>
-                                        }
-                                    </td>
+                                    <div class="invalid-feedback d-block text-start" role="alert">@(string.Join("；", rowFieldErrors.Values))</div>
                                 }
-                                else
-                                {
-                                    <td class="font-monospace">@FormatWithCny(m.InputPricePer1M, m.Currency)</td>
-                                    <td class="font-monospace">@FormatWithCny(m.OutputPricePer1M, m.Currency)</td>
-                                    <td class="font-monospace text-muted">@(hasUpPrice ? FormatWithCny(m.UpstreamInputPricePer1M, string.IsNullOrEmpty(m.UpstreamCurrency) ? m.Currency : m.UpstreamCurrency) : "(按倍率)")</td>
-                                    <td class="font-monospace text-muted">@(hasUpPrice ? FormatWithCny(m.UpstreamOutputPricePer1M, string.IsNullOrEmpty(m.UpstreamCurrency) ? m.Currency : m.UpstreamCurrency) : "(按倍率)")</td>
-                                    <td class="font-monospace small">@m.CacheReadPricePer1M</td>
-                                    <td class="font-monospace small">@m.CacheCreationPricePer1M</td>
-                                    <td class="font-monospace small">@m.ReasoningPricePer1M</td>
-                                    <td class="font-monospace small">@(m.PricePerImage > 0 || m.PricePer1MChars > 0 || m.PricePerAudioMinute > 0 ? $"{m.PricePerImage}/{m.PricePer1MChars}/{m.PricePerAudioMinute}" : "-")</td>
-                                    <td class="font-monospace small">@(m.LongContextThreshold > 0 ? $">{UiFormat.N(m.LongContextThreshold)}" : "-")</td>
-                                    <td><small class="text-muted">@m.Currency</small></td>
-                                    <td><small class="text-muted">@(string.IsNullOrEmpty(m.UpstreamCurrency) ? "同售价" : m.UpstreamCurrency)</small></td>
-                                    <td>@if (m.Enabled) { <span class="badge bg-success">✓</span> } else { <span class="badge bg-secondary">停</span> }</td>
-                                    <td class="text-end">
-                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => StartEdit(m)">改价</button>
-                                    </td>
-                                }
-                            </tr>
-                        }
-                    </tbody>
-                </table>
+                            }
+                            else
+                            {
+                                <AntDesign.Button OnClick="() => StartEdit(m)" Size="AntDesign.ButtonSize.Small">改价</AntDesign.Button>
+                            }
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             </div>
-        </div>
+        </AntDesign.Card>
     }
 }
 
 @if (showImport)
 {
-    <div class="modal d-block eg-modal-backdrop" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="importModalTitle"
-         @ref="importModalRef" @onkeydown="OnImportModalKey" @onclick="OnImportBackdropClick">
-        <div class="modal-dialog modal-lg" @onclick:stopPropagation="true">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="importModalTitle" data-dialog-title>导入 LiteLLM 价格表 JSON</h5>
-                    <button type="button" class="eg-btn-close" aria-label="关闭" @onclick="CloseImport"><YuSwitch.Components.Shared.Icon Name="x" Size="14" /></button>
-                </div>
-                <div class="modal-body">
-                    <p class="small text-muted">粘贴 <code>model_prices_and_context_window.json</code> 内容，自动转换 USD/token → USD/1M tokens 并识别 200K 长上下文倍率。</p>
-                    <label class="form-label" for="litellmJson">价格表 JSON 内容<span class="eg-req">*</span></label>
-                    <textarea id="litellmJson" class="form-control font-monospace @(importFieldErrors.ContainsKey("json") ? "is-invalid" : "")" rows="10" aria-describedby="litellmJsonError" aria-invalid="@(importFieldErrors.ContainsKey("json"))" required @bind="litellmJson" placeholder='{"gpt-4o":{"input_cost_per_token":0.0000025,"output_cost_per_token":0.00001}}'></textarea>
-                    @if (importFieldErrors.TryGetValue("json", out var jsonErr)) { <div class="invalid-feedback d-block" id="litellmJsonError">@jsonErr</div> }
-                    <div class="form-check mt-2">
-                        <InputCheckbox id="impOw" @bind-Value="importOverwrite" />
-                        <label class="form-check-label small" for="impOw">覆盖已有同名模型价格</label>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button class="btn btn-secondary" @onclick="CloseImport">取消</button>
-                    <button class="btn btn-primary" disabled="@saving" @onclick="ImportLiteLlm">开始导入</button>
-                </div>
+    <AntDesign.Modal Visible="true" Width="@(840d)" MaskClosable="false" Keyboard="true"
+                     Footer="@null" OnCancel="CloseImport" MaxBodyHeight="calc(100dvh - 170px)">
+        <TitleTemplate>导入 LiteLLM 价格表 JSON</TitleTemplate>
+        <ChildContent>
+            <p class="small text-muted">粘贴 <code>model_prices_and_context_window.json</code> 内容，自动转换 USD/token → USD/1M tokens 并识别 200K 长上下文倍率。</p>
+            <label class="form-label" for="litellmJson">价格表 JSON 内容<span class="eg-req">*</span></label>
+            <AntDesign.TextArea Id="litellmJson" Class="@(importFieldErrors.ContainsKey("json") ? "font-monospace is-invalid" : "font-monospace")" Rows="10" aria-describedby="litellmJsonError" aria-invalid="@(importFieldErrors.ContainsKey("json"))" required="true" @bind-Value="litellmJson" Placeholder='{"gpt-4o":{"input_cost_per_token":0.0000025,"output_cost_per_token":0.00001}}' />
+            @if (importFieldErrors.TryGetValue("json", out var jsonErr)) { <div class="invalid-feedback d-block" id="litellmJsonError">@jsonErr</div> }
+            <div class="form-check mt-2">
+                <label class="form-check-label small console-switch-label">
+                    <AntDesign.Switch @bind-Checked="importOverwrite" />
+                    <span>覆盖已有同名模型价格</span>
+                </label>
             </div>
-        </div>
-    </div>
+            <div class="console-modal-actions">
+                <AntDesign.Button OnClick="CloseImport">取消</AntDesign.Button>
+                <AntDesign.Button Disabled="@saving" OnClick="ImportLiteLlm" Type="AntDesign.ButtonType.Primary">开始导入</AntDesign.Button>
+            </div>
+        </ChildContent>
+    </AntDesign.Modal>
 }
 
 @code {
+    private static bool UsesCatalog(PricingRow m) =>
+        m.InputPricePer1M == 0 &&
+        m.OutputPricePer1M == 0 &&
+        m.CacheReadPricePer1M == 0 &&
+        m.CacheCreationPricePer1M == 0 &&
+        m.ReasoningPricePer1M == 0 &&
+        m.PricePerImage == 0 &&
+        m.PricePer1MChars == 0 &&
+        m.PricePerAudioMinute == 0;
+    private static bool HasUpstreamPrice(PricingRow m) =>
+        m.UpstreamInputPricePer1M > 0 ||
+        m.UpstreamOutputPricePer1M > 0 ||
+        m.UpstreamCacheReadPricePer1M > 0 ||
+        m.UpstreamCacheCreationPricePer1M > 0 ||
+        m.UpstreamReasoningPricePer1M > 0;
+
     private string tab = "catalog";
 
-    // --- 对话框辅助 ---
-    private ElementReference importModalRef;
-
-    // ElementReference 只有在组件渲染完成后才会被填充，所以在 Open* 里直接调用 egDialogOpen
-    // 会拿到尚未解析的引用而静默失效。这里先记下待聚焦的对话框，渲染完成后再把焦点移入。
-    private string? pendingDialog;   // key of the dialog to focus once it has rendered
-
-    // 渲染完成后才能拿到有效的元素引用；这里按待聚焦的弹窗取对应引用。
-    private ElementReference DialogRef(string key) => importModalRef;
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (pendingDialog is { } root)
-        {
-            pendingDialog = null;   // 先清空，避免渲染异常时反复重试
-            try { await JS.InvokeVoidAsync("egDialogOpen", DialogRef(root)); }
-            catch (JSException) { }
-            catch (JSDisconnectedException) { }
-        }
-    }
-
-    private async Task DialogClose()
-    {
-        try { await JS.InvokeVoidAsync("egDialogClose"); }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-    }
-
-    // Esc 关闭；Tab 交给 eg.js 在对话框内循环，避免焦点跑到遮罩后面的页面上。
-    private Task OnImportModalKey(KeyboardEventArgs e)
-    {
-        if (e.Key == "Escape") return CloseImport();
-        if (e.Key == "Tab") return TrapTab(importModalRef, e.ShiftKey);
-        return Task.CompletedTask;
-    }
-
-    private async Task TrapTab(ElementReference root, bool shiftKey)
-    {
-        try { await JS.InvokeVoidAsync("egDialogTrap", root, new { shiftKey }); }
-        catch (JSException) { }
-        catch (JSDisconnectedException) { }
-    }
-
-    // 背景点击：根节点绑定关闭；对话框容器用 @onclick:stopPropagation 吞掉内部点击。
-    private Task OnImportBackdropClick() => CloseImport();
-
-    private async Task CloseImport()
+    private void CloseImport()
     {
         if (saving) return;
         showImport = false;
-        await DialogClose();
+
     }
 
     private void OpenImport()
     {
         importFieldErrors.Clear();
         showImport = true;
-        pendingDialog = "import";
+
     }
 
     // 行内表格输入框的无障碍名称：由「服务 / 模型名 + 列名」组成。
@@ -498,7 +542,7 @@ else
             {
                 var r = await resp.Content.ReadFromJsonAsync<ImportResp>();
                 showImport = false;
-                await DialogClose();
+
                 Toasts.Ok($"导入完成：新增 {r?.added} · 更新 {r?.updated} · 跳过 {r?.skipped}");
                 await LoadAsync();
             }

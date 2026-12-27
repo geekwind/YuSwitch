@@ -16,168 +16,192 @@
     <AntDesign.Button Type="AntDesign.ButtonType.Primary" Icon="plus" OnClick="OpenCreate">新建 Key</AntDesign.Button>
 </div>
 
-<div class="card mb-4">
-    <div class="card-header d-flex justify-content-between align-items-center">
-        <span>调用地址</span>
-        <small class="text-muted">客户端使用下面的地址 + API Key 接入网关</small>
-    </div>
-    <div class="card-body py-2">
+<AntDesign.Card Class="mb-4">
+    <TitleTemplate><div class="console-card-heading"><span>调用地址</span>
+        <small class="text-muted">客户端使用下面的地址 + API Key 接入网关</small></div></TitleTemplate>
+    <ChildContent>
         <div class="eg-endpoints">
             <div class="eg-ep-row">
                 <span class="eg-ep-label">OpenAI 兼容</span>
                 <code class="eg-ep-url">@(BaseUrl)v1/chat/completions</code>
                 <span class="eg-ep-header">Authorization: Bearer &lt;Key&gt;</span>
-                <button type="button" class="eg-btn-icon" title="复制地址" aria-label="复制调用地址" @onclick="@(() => Copy($"{BaseUrl}v1/chat/completions"))"><Icon Name="copy" Size="13" /></button>
+                <AntDesign.Button AriaLabel="复制调用地址" OnClick="@(() => Copy($"{BaseUrl}v1/chat/completions"))" Type="AntDesign.ButtonType.Text" Size="AntDesign.ButtonSize.Small"><Icon Name="copy" Size="13" /></AntDesign.Button>
             </div>
             <div class="eg-ep-row">
                 <span class="eg-ep-label">Anthropic 兼容</span>
                 <code class="eg-ep-url">@(BaseUrl)v1/messages</code>
                 <span class="eg-ep-header">x-api-key: &lt;Key&gt;</span>
-                <button type="button" class="eg-btn-icon" title="复制地址" aria-label="复制调用地址" @onclick="@(() => Copy($"{BaseUrl}v1/messages"))"><Icon Name="copy" Size="13" /></button>
+                <AntDesign.Button AriaLabel="复制调用地址" OnClick="@(() => Copy($"{BaseUrl}v1/messages"))" Type="AntDesign.ButtonType.Text" Size="AntDesign.ButtonSize.Small"><Icon Name="copy" Size="13" /></AntDesign.Button>
             </div>
             <div class="eg-ep-row">
                 <span class="eg-ep-label">模型列表</span>
                 <code class="eg-ep-url">@(BaseUrl)v1/models</code>
                 <span class="eg-ep-header">GET，同 OpenAI 鉴权</span>
-                <button type="button" class="eg-btn-icon" title="复制地址" aria-label="复制调用地址" @onclick="@(() => Copy($"{BaseUrl}v1/models"))"><Icon Name="copy" Size="13" /></button>
+                <AntDesign.Button AriaLabel="复制调用地址" OnClick="@(() => Copy($"{BaseUrl}v1/models"))" Type="AntDesign.ButtonType.Text" Size="AntDesign.ButtonSize.Small"><Icon Name="copy" Size="13" /></AntDesign.Button>
             </div>
             <div class="eg-ep-row">
                 <span class="eg-ep-label">SDK Base URL</span>
                 <code class="eg-ep-url">@(BaseUrl)v1</code>
                 <span class="eg-ep-header">OpenAI/Anthropic SDK 的 base_url</span>
-                <button type="button" class="eg-btn-icon" title="复制地址" aria-label="复制调用地址" @onclick="@(() => Copy($"{BaseUrl}v1"))"><Icon Name="copy" Size="13" /></button>
+                <AntDesign.Button AriaLabel="复制调用地址" OnClick="@(() => Copy($"{BaseUrl}v1"))" Type="AntDesign.ButtonType.Text" Size="AntDesign.ButtonSize.Small"><Icon Name="copy" Size="13" /></AntDesign.Button>
             </div>
         </div>
-        <details class="eg-ep-curl">
-            <summary class="text-muted small" style="cursor:pointer">curl 示例</summary>
-            <pre class="mb-0 small mt-2">curl @(BaseUrl)v1/chat/completions \
+        <AntDesign.Collapse Bordered="false" Class="mt-3">
+            <AntDesign.Panel Header="curl 示例" Key="curl">
+                <pre class="endpoint-example mb-0 small mt-2">curl @(BaseUrl)v1/chat/completions \
   -H "Authorization: Bearer &lt;你的Key&gt;" \
   -H "Content-Type: application/json" \
   -d '{"model":"&lt;模型名&gt;","messages":[{"role":"user","content":"你好"}]}'</pre>
-        </details>
-    </div>
-</div>
+            </AntDesign.Panel>
+        </AntDesign.Collapse>
+    </ChildContent>
+</AntDesign.Card>
 
 @if (keys is null)
 {
-    <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+    <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 加载中...</p>
 }
 else if (keys.Count == 0)
 {
-    <div class="alert alert-info">还没有配置 API Key。注意：没有任何 Key 时网关为开放模式（不鉴权）。</div>
+    <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert">
+        <MessageTemplate>暂无 API Key。未配置密钥时，网关默认拒绝调用，除非已在监听设置中允许匿名访问。</MessageTemplate>
+    </AntDesign.Alert>
 }
 else
 {
-    <div class="eg-gtable key-table">
-        <div class="eg-gthead">
-            <span>ID</span><span>名称</span><span>Key</span><span>允许模型</span><span>限制</span><span>状态</span><span class="text-end">操作</span>
-        </div>
-        @foreach (var k in keys)
-        {
-            <div class="eg-grow">
+    <AntDesign.Table DataSource="@(keys)" Size="AntDesign.TableSize.Small" PageSize="15" ScrollX="max-content">
+        <ChildContent Context="k">
+            <AntDesign.ActionColumn Title="ID">
                 <span class="eg-mono-dim">@k.Id</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="名称">
                 <span class="key-name" title="@k.Name">@k.Name</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="Key">
                 <code class="key-val">@Mask(k.KeyValue)</code>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="允许模型">
                 <span class="eg-mono-dim">@Truncate(k.AllowedModels, 40)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="限制">
                 <span class="eg-mono-dim">@LimitSummary(k)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="状态">
                 <span>
-                    <button type="button" class="eg-switch @(k.Enabled ? "on" : "")" title="@(k.Enabled ? "点击停用" : "点击启用")" aria-label="@(k.Enabled ? $"停用 API Key {k.Name}" : $"启用 API Key {k.Name}")" aria-pressed="@k.Enabled" @onclick="() => ToggleKey(k)"><span class="eg-switch-knob"></span></button>
+                    <AntDesign.Switch Checked="@k.Enabled" CheckedChanged="_ => ToggleKey(k)" aria-label="@(k.Enabled ? $"停用 API Key {k.Name}" : $"启用 API Key {k.Name}")" />
                 </span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
                 <span class="key-actions" aria-label="@($"API Key {k.Name} 操作")">
-                    <button type="button" class="eg-btn-icon" title="复制 Key" @onclick="() => Copy(k.KeyValue)"><Icon Name="copy" Size="13" /></button>
-                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => OpenEdit(k)">编辑</button>
-                    <button class="btn btn-sm btn-outline-secondary" title="一键配置本地 Claude Code 使用此 Key" @onclick="() => Wire(k, WireTarget.Claude)">配 Claude</button>
-                    <button class="btn btn-sm btn-outline-secondary" title="一键配置本地 Codex 使用此 Key" @onclick="() => Wire(k, WireTarget.Codex)">配 Codex</button>
-                    <button type="button" class="eg-btn-icon eg-btn-danger" title="删除" aria-label="删除 API Key" @onclick="() => DeleteKey(k.Id)"><Icon Name="trash" Size="13" /></button>
+                    <AntDesign.Button OnClick="() => Copy(k.KeyValue)" AriaLabel="复制 Key" Type="AntDesign.ButtonType.Text" Size="AntDesign.ButtonSize.Small"><Icon Name="copy" Size="13" /></AntDesign.Button>
+                    <AntDesign.Button OnClick="() => OpenEdit(k)" Size="AntDesign.ButtonSize.Small">编辑</AntDesign.Button>
+                    <AntDesign.Button OnClick="() => Wire(k, WireTarget.Claude)" AriaLabel="一键配置本地 Claude Code 使用此 Key" Size="AntDesign.ButtonSize.Small">配 Claude</AntDesign.Button>
+                    <AntDesign.Button OnClick="() => Wire(k, WireTarget.Codex)" AriaLabel="一键配置本地 Codex 使用此 Key" Size="AntDesign.ButtonSize.Small">配 Codex</AntDesign.Button>
+                    <AntDesign.Button AriaLabel="删除 API Key" OnClick="() => DeleteKey(k.Id)" Type="AntDesign.ButtonType.Text" Danger="true" Size="AntDesign.ButtonSize.Small"><Icon Name="trash" Size="13" /></AntDesign.Button>
                 </span>
-            </div>
-        }
-    </div>
+            </AntDesign.ActionColumn>
+        </ChildContent>
+        <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+    </AntDesign.Table>
 }
 
 @if (showEditor)
 {
-    <div class="modal d-block eg-modal-backdrop" tabindex="-1">
-        <div class="modal-dialog">
-            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="key-editor-title">
-                <div class="modal-header">
-                    <h5 id="key-editor-title" class="modal-title">@(editing.Id == 0 ? "新建 API Key" : $"编辑 API Key #{editing.Id}")</h5>
-                    <button type="button" class="btn-close" aria-label="关闭 API Key 编辑器" title="关闭" @onclick="CloseEditor"></button>
+    <AntDesign.Modal Visible="true" Width="@(540d)" MaskClosable="false" Keyboard="true"
+                     Footer="@null" OnCancel="CloseEditor" MaxBodyHeight="calc(100dvh - 170px)">
+        <TitleTemplate>@(editing.Id == 0 ? "新建 API Key" : $"编辑 API Key #{editing.Id}")</TitleTemplate>
+        <ChildContent>
+            <div class="mb-3">
+                <label for="field-editing-Name" class="form-label">名称</label>
+                <AntDesign.Input Id="field-editing-Name" @bind-Value="editing.Name" />
+            </div>
+            <div class="mb-3">
+                <label for="field-editing-KeyValue" class="form-label">@(editing.Id == 0 ? "Key (留空自动生成)" : "Key")</label>
+                <AntDesign.Input Id="field-editing-KeyValue" Class="@(fieldErrors.ContainsKey("keyValue") ? "font-monospace is-invalid" : "font-monospace")" @bind-Value="editing.KeyValue" Placeholder="sk-..." />
+                @if (fieldErrors.TryGetValue("keyValue", out var keyErr))
+                { <div class="invalid-feedback d-block">@keyErr</div> }
+                @if (editing.Id != 0)
+                { <small class="text-muted">修改 Key 值会让使用旧值的客户端立即失效</small> }
+            </div>
+            <div class="mb-3">
+                <label for="field-editing-AllowedModels" class="form-label">允许模型 (逗号分隔, * 表示全部) <HelpIcon Text="逗号分隔的模型名白名单，*=全部允许。客户端只能请求这些模型，其余返回 404。" /></label>
+                <AntDesign.Input Id="field-editing-AllowedModels" @bind-Value="editing.AllowedModels" />
+            </div>
+            @if (bindingsLoaded)
+            {
+                <div class="eg-form-grid cols-2 mb-3">
+                    <label class="eg-field">
+                        <span class="eg-label">计费用户</span>
+                        <AntDesign.Select TItemValue="int?" TItem="Owner" DataSource="owners" ItemValue="o => o.Id"
+                                          ItemLabel="o => o.Email" @bind-Value="editing.UserId" AllowClear EnableSearch Placeholder="不绑定用户" />
+                    </label>
+                    <label class="eg-field">
+                        <span class="eg-label">计费分组</span>
+                        <AntDesign.Select TItemValue="int?" TItem="GroupOption" DataSource="groups" ItemValue="g => g.Id"
+                                          ItemLabel="g => g.Name" @bind-Value="editing.GroupId" AllowClear EnableSearch Placeholder="不绑定分组" />
+                    </label>
                 </div>
-                <div class="modal-body">
-                    <div class="mb-3">
-                        <label class="form-label">名称</label>
-                        <AntDesign.Input @bind-Value="editing.Name" />
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">@(editing.Id == 0 ? "Key (留空自动生成)" : "Key")</label>
-                        <input class="form-control font-monospace @(fieldErrors.ContainsKey("keyValue") ? "is-invalid" : "")" @bind="editing.KeyValue" placeholder="sk-..." />
-                        @if (fieldErrors.TryGetValue("keyValue", out var keyErr))
-                        { <div class="invalid-feedback d-block">@keyErr</div> }
-                        @if (editing.Id != 0)
-                        { <small class="text-muted">修改 Key 值会让使用旧值的客户端立即失效</small> }
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">允许模型 (逗号分隔, * 表示全部) <HelpIcon Text="逗号分隔的模型名白名单，*=全部允许。客户端只能请求这些模型，其余返回 404。" /></label>
-                        <AntDesign.Input @bind-Value="editing.AllowedModels" />
-                    </div>
-                    <div class="row g-3 mb-3">
-                        <div class="col-6">
-                            <label class="form-label">QPM 限制 (0 = 不限) <HelpIcon Text="该 Key 每分钟最大请求数，0=不限。突发上限=QPM/60（令牌桶）。" /></label>
-                            <input class="form-control" type="number" min="0" @bind="editing.QpmLimit" />
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label">每日请求配额 (0 = 不限) <HelpIcon Text="该 Key 每日请求上限，0=不限。按日累计、数据取自调用日志，重启不会重置。" /></label>
-                            <input class="form-control" type="number" min="0" @bind="editing.DailyQuota" />
-                        </div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">IP 白名单 (逗号分隔，支持 CIDR；留空 = 不限) <HelpIcon Text="逗号分隔的 IPv4 或 CIDR（如 192.168.1.0/24）。留空=不限。不支持 IPv6 CIDR。" /></label>
-                        <AntDesign.Input Class="font-monospace" Placeholder="192.168.1.0/24, 10.0.0.5" @bind-Value="editing.IpAllowlist" />
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">过期时间 (留空 = 永久) <HelpIcon Text="Key 失效时间，留空=永久。过期后该 Key 返回 401。" /></label>
-                        <input class="form-control" style="max-width:260px" type="datetime-local" @bind="editing.ExpiresAt" />
-                    </div>
-                    <div class="form-check">
-                        <InputCheckbox id="en" @bind-Value="editing.Enabled" />
-                        <label class="form-check-label" for="en">启用</label>
-                    </div>
+            }
+            <div class="row g-3 mb-3">
+                <div class="col-sm-4">
+                    <label class="form-label" for="maxConcurrent_input">并发限制 (0 = 不限)</label>
+                    <AntDesign.InputNumber Id="maxConcurrent" Min="0" @bind-Value="editing.MaxConcurrency" />
                 </div>
-                <div class="modal-footer">
-                    <button class="btn btn-secondary" @onclick="CloseEditor">取消</button>
-                    <button class="btn btn-primary" @onclick="SaveKey" disabled="@saving">
-                        @if (saving) { <span class="spinner-border spinner-border-sm"></span> <text> 保存中…</text> } else { <text>保存</text> }
-                    </button>
+                <div class="col-sm-4">
+                    <label for="field-editing-QpmLimit_input" class="form-label">QPM 限制 (0 = 不限) <HelpIcon Text="该 Key 每分钟最大请求数，0=不限。突发上限=QPM/60（令牌桶）。" /></label>
+                    <AntDesign.InputNumber Id="field-editing-QpmLimit" Min="0" @bind-Value="editing.QpmLimit" />
+                </div>
+                <div class="col-sm-4">
+                    <label for="field-editing-DailyQuota_input" class="form-label">每日请求配额 (0 = 不限) <HelpIcon Text="该 Key 每日请求上限，0=不限。按日累计、数据取自调用日志，重启不会重置。" /></label>
+                    <AntDesign.InputNumber Id="field-editing-DailyQuota" Min="0" @bind-Value="editing.DailyQuota" />
                 </div>
             </div>
-        </div>
-    </div>
+            <div class="mb-3">
+                <label for="field-editing-IpAllowlist" class="form-label">IP 白名单 (逗号分隔，支持 CIDR；留空 = 不限) <HelpIcon Text="逗号分隔的 IPv4 或 CIDR（如 192.168.1.0/24）。留空=不限。不支持 IPv6 CIDR。" /></label>
+                <AntDesign.Input Id="field-editing-IpAllowlist" Class="font-monospace" Placeholder="192.168.1.0/24, 10.0.0.5" @bind-Value="editing.IpAllowlist" />
+            </div>
+            <div class="mb-3">
+                <label class="form-label">过期时间 (留空 = 永久) <HelpIcon Text="Key 失效时间，留空=永久。过期后该 Key 返回 401。" /></label>
+                <AntDesign.DatePicker Style="max-width:260px" @bind-Value="editing.ExpiresAt" ShowTime="true" Format="yyyy-MM-dd HH:mm" />
+            </div>
+            <div class="form-check">
+                <label class="form-check-label console-switch-label">
+                    <AntDesign.Switch @bind-Checked="editing.Enabled" />
+                    <span>启用</span>
+                </label>
+            </div>
+            <div class="console-modal-actions">
+                <AntDesign.Button OnClick="CloseEditor">取消</AntDesign.Button>
+                <AntDesign.Button OnClick="SaveKey" Disabled="@saving" Type="AntDesign.ButtonType.Primary">
+                    @if (saving) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> <text> 保存中…</text> } else { <text>保存</text> }
+                </AntDesign.Button>
+            </div>
+        </ChildContent>
+    </AntDesign.Modal>
 }
 
 @if (showWireResult)
 {
-    <div class="modal d-block eg-modal-backdrop" tabindex="-1">
-        <div class="modal-dialog">
-            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="wire-result-title">
-                <div class="modal-header">
-                    <h5 id="wire-result-title" class="modal-title">@(wireOk ? "配置完成" : "配置未完成")</h5>
-                    <button type="button" class="btn-close" aria-label="关闭配置结果" title="关闭" @onclick="() => showWireResult = false"></button>
-                </div>
-                <div class="modal-body">
-                    <p class="mb-0">@wireMessage</p>
-                </div>
-                <div class="modal-footer">
-                    <button class="btn btn-secondary" @onclick="() => showWireResult = false">关闭</button>
-                </div>
+    <AntDesign.Modal Visible="true" Width="@(540d)" MaskClosable="false" Keyboard="true"
+                     Footer="@null" OnCancel="() => showWireResult = false" MaxBodyHeight="calc(100dvh - 170px)">
+        <TitleTemplate>@(wireOk ? "配置完成" : "配置未完成")</TitleTemplate>
+        <ChildContent>
+            <p class="mb-0">@wireMessage</p>
+            <div class="console-modal-actions">
+                <AntDesign.Button OnClick="() => showWireResult = false">关闭</AntDesign.Button>
             </div>
-        </div>
-    </div>
+        </ChildContent>
+    </AntDesign.Modal>
 }
 
 @code {
     private string BaseUrl => Nav.BaseUri;
     private List<ApiKeyEntity>? keys;
+    private sealed record Owner(int Id, string Email);
+    private sealed record GroupOption(int Id, string Name);
+    private List<Owner> owners = new();
+    private List<GroupOption> groups = new();
+    private bool bindingsLoaded;
     private bool showEditor;
     private bool saving;
     private ApiKeyEntity editing = new();
@@ -194,7 +218,15 @@ else
     private async Task LoadAsync()
     {
         try { keys = await Http.GetFromJsonAsync<List<ApiKeyEntity>>("/admin/apikeys"); }
-        catch { keys = new(); }
+        catch { keys = new(); Toasts.Error("读取 API Key 列表失败，请刷新后重试。"); }
+        bindingsLoaded = false;
+        try
+        {
+            owners = await Http.GetFromJsonAsync<List<Owner>>("/admin/users") ?? new();
+            groups = await Http.GetFromJsonAsync<List<GroupOption>>("/admin/groups") ?? new();
+            bindingsLoaded = true;
+        }
+        catch { Toasts.Error("无法加载用户或分组，已保留原有绑定。"); }
     }
 
     private void OpenCreate()
@@ -204,16 +236,20 @@ else
         showEditor = true;
     }
 
+    // Both edit and enable/disable use PUT. Preserve all writable limits and bindings.
+    private static ApiKeyEntity CopyKey(ApiKeyEntity k) => new()
+    {
+        Id = k.Id, Name = k.Name, KeyValue = k.KeyValue, Enabled = k.Enabled,
+        UserId = k.UserId, GroupId = k.GroupId, AllowedModels = k.AllowedModels,
+        QpmLimit = k.QpmLimit, DailyQuota = k.DailyQuota, MaxConcurrency = k.MaxConcurrency,
+        IpAllowlist = k.IpAllowlist, ExpiresAt = k.ExpiresAt, QuotaLimit = k.QuotaLimit,
+        RateLimit5h = k.RateLimit5h, RateLimit1d = k.RateLimit1d, RateLimit7d = k.RateLimit7d,
+    };
+
     private void OpenEdit(ApiKeyEntity k)
     {
         // Edit a copy so 取消 leaves the row untouched.
-        editing = new ApiKeyEntity
-        {
-            Id = k.Id, Name = k.Name, KeyValue = k.KeyValue,
-            AllowedModels = k.AllowedModels, Enabled = k.Enabled,
-            QpmLimit = k.QpmLimit, DailyQuota = k.DailyQuota,
-            IpAllowlist = k.IpAllowlist, ExpiresAt = k.ExpiresAt,
-        };
+        editing = CopyKey(k);
         fieldErrors.Clear();
         showEditor = true;
     }
@@ -262,13 +298,8 @@ else
 
     private async Task ToggleKey(ApiKeyEntity k)
     {
-        var updated = new ApiKeyEntity
-        {
-            Id = k.Id, Name = k.Name, KeyValue = k.KeyValue,
-            AllowedModels = k.AllowedModels, Enabled = !k.Enabled,
-            QpmLimit = k.QpmLimit, DailyQuota = k.DailyQuota,
-            IpAllowlist = k.IpAllowlist, ExpiresAt = k.ExpiresAt,
-        };
+        var updated = CopyKey(k);
+        updated.Enabled = !k.Enabled;
         var resp = await Http.PutAsJsonAsync($"/admin/apikeys/{k.Id}", updated);
         if (resp.IsSuccessStatusCode)
         {
@@ -285,15 +316,20 @@ else
     private async Task DeleteKey(int id)
     {
         if (confirm is null || !await confirm.ShowAsync("确认删除此 Key？使用它的客户端将立即失效。", "删除 API Key", "删除")) return;
-        await Http.DeleteAsync($"/admin/apikeys/{id}");
+        using var result = await Http.DeleteAsync($"/admin/apikeys/{id}");
+        if (!result.IsSuccessStatusCode) { Toasts.Error("删除失败，请刷新后重试。"); return; }
         Toasts.Ok("已删除");
         await LoadAsync();
     }
 
     private async Task Copy(string s)
     {
-        await JS.InvokeVoidAsync("navigator.clipboard.writeText", s);
-        Toasts.Info("已复制到剪贴板");
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", s);
+            Toasts.Info("已复制到剪贴板");
+        }
+        catch (JSException) { Toasts.Error("无法写入剪贴板，请检查浏览器权限。"); }
     }
 
     // One-click: detect local Claude Code / Codex, back up its existing config,

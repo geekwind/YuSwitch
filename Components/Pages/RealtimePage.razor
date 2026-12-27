@@ -14,12 +14,11 @@
     <Button Size="ButtonSize.Small" OnClick="LoadAsync">刷新</Button>
 </div>
 
-<!-- 内部调试数据：紧凑 key-value 状态条，不做仪表盘化 -->
-<Row Gutter="16" Class="mb-3">
-    <Col Span="6"><Card Class="eg-ant-card"><Statistic Title="new-log 订阅者" Value="@newLogCount" /></Card></Col>
-    <Col Span="6"><Card Class="eg-ant-card"><Statistic Title="service-state 订阅者" Value="@serviceStateCount" /></Card></Col>
-    <Col Span="6"><Card Class="eg-ant-card"><Statistic Title="总连接数" Value="@totalConnections" /></Card></Col>
-    <Col Span="6"><Card Class="eg-ant-card"><Statistic Title="最后广播" Value="@lastBroadcast" /></Card></Col>
+<Row Gutter="16" Class="console-metrics">
+    <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="new-log 订阅者" Value="@newLogCount" /></Card></Col>
+    <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="service-state 订阅者" Value="@serviceStateCount" /></Card></Col>
+    <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="总连接数" Value="@totalConnections" /></Card></Col>
+    <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="最后广播" Value="@lastBroadcast" /></Card></Col>
 </Row>
 
 <Card Class="eg-ant-card mb-3" Title="订阅者列表">
@@ -29,15 +28,20 @@
         }
         else
         {
-            <table class="table table-sm">
-                <thead><tr><th>消息类型</th><th class="text-end">订阅者数</th><th>操作</th></tr></thead>
-                <tbody>
-                    @foreach (var kv in subscribers)
-                    {
-                        <tr><td><code>@kv.Key</code></td><td class="text-end">@kv.Value</td><td><Button Size="ButtonSize.Small" OnClick="() => BroadcastTest(kv.Key)">测试广播</Button></td></tr>
-                    }
-                </tbody>
-            </table>
+            <AntDesign.Table DataSource="@(subscribers)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                <ChildContent Context="kv">
+                    <AntDesign.ActionColumn Title="消息类型">
+                        <code>@kv.Key</code>
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="订阅者数" Align="AntDesign.ColumnAlign.Right">
+                        @kv.Value
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="操作" Fixed="AntDesign.ColumnFixPlacement.Right">
+                        <Button Size="ButtonSize.Small" OnClick="() => BroadcastTest(kv.Key)">测试广播</Button>
+                    </AntDesign.ActionColumn>
+                </ChildContent>
+                <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+            </AntDesign.Table>
         }
 </Card>
 
@@ -48,13 +52,17 @@
         }
         else
         {
-            <table class="table table-sm">
-                <thead><tr><th>用户 Key</th><th class="text-end">标签页数</th></tr></thead>
-                <tbody>
-                    @foreach (var kv in syncUsers)
-                    { <tr><td><code>@kv.Key</code></td><td class="text-end">@kv.Value</td></tr> }
-                </tbody>
-            </table>
+            <AntDesign.Table DataSource="@(syncUsers)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                <ChildContent Context="kv">
+                    <AntDesign.ActionColumn Title="用户 Key">
+                        <code>@kv.Key</code>
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="标签页数" Align="AntDesign.ColumnAlign.Right">
+                        @kv.Value
+                    </AntDesign.ActionColumn>
+                </ChildContent>
+                <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+            </AntDesign.Table>
         }
 </Card>
 
@@ -87,7 +95,6 @@
         // Sync users - we'll expose this via a method on the service
         syncUsers = Notifications.GetUserConnectionCounts();
 
-        StateHasChanged();
         await Task.CompletedTask;
     }
 

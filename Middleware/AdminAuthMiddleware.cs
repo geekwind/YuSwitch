@@ -372,28 +372,28 @@ public class AdminAuthMiddleware
             ? "<div class=\"err\">尚未配置管理员账号或管理令牌，请先在本机访问控制台。</div>"
             : accountForm + tokenForm;
 
-        await ctx.Response.WriteAsync(
-            "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
-            $"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{appName} · 管理员登录</title>" +
-            "<style>" +
-            "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d1117;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif;padding:20px}" +
-            ".card{width:100%;max-width:410px;background:#161b22;border:1px solid #30363d;border-radius:12px;padding:28px;box-sizing:border-box}" +
-            "h1{margin:0 0 6px;font-size:20px}p.sub{margin:0 0 20px;color:#8b949e;font-size:13px}" +
-            "label{display:block;font-size:13px;color:#8b949e;margin-bottom:6px}" +
-            "input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #30363d;background:#0d1117;color:#e6edf3;font-size:14px;margin-bottom:14px}" +
-            "input:focus{outline:none;border-color:#58a6ff}" +
-            "button{width:100%;padding:10px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:14px;font-weight:600;cursor:pointer}" +
-            "button:hover{background:#1d4ed8}" +
-            "button.btn-sec{background:#21262d;border:1px solid #30363d;color:#e6edf3}button.btn-sec:hover{background:#30363d}" +
-            ".alt{margin-top:16px;padding-top:12px;border-top:1px dashed #30363d;font-size:12.5px;color:#8b949e}.alt summary{cursor:pointer}" +
-            ".err{background:#451a1d;border:1px solid #8e2a30;color:#fca5a5;padding:9px 12px;border-radius:8px;font-size:13px;margin-bottom:14px}" +
-            ".foot{margin-top:18px;padding-top:14px;border-top:1px solid #30363d;display:flex;justify-content:space-between;font-size:12.5px;color:#8b949e}" +
-            ".foot a{color:#58a6ff;text-decoration:none}.foot a:hover{text-decoration:underline}" +
-            "</style></head><body><div class=\"card\">" +
-            $"<h1>{appName}</h1><p class=\"sub\">管理员控制台登录</p>" +
-            errBlock + formOrNotice +
-            "<div class=\"foot\"><span>普通用户？</span><a href=\"/portal\">前往用户自助门户 →</a></div>" +
-            "</div></body></html>");
+        ctx.Response.Headers.CacheControl = "no-store";
+        await ctx.Response.WriteAsync($$"""
+            <!doctype html>
+            <html lang="zh-CN">
+            <head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width,initial-scale=1">
+                <title>{{appName}} · 管理员登录</title>
+                <link rel="stylesheet" href="/js/public.css">
+                <script defer src="/js/public.js"></script>
+            </head>
+            <body>
+                <main id="public-root" data-page="admin" data-name="{{appName}}">
+                    <section class="fallback">
+                        <h1>{{appName}} · 管理员登录</h1>
+                        {{errBlock}}{{formOrNotice}}
+                        <a href="/portal">前往用户自助门户</a>
+                    </section>
+                </main>
+            </body>
+            </html>
+            """);
     }
 
     private static async Task Reject(HttpContext ctx, int status, string path, string message)

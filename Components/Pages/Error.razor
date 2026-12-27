@@ -3,33 +3,29 @@
 
 <PageTitle>发生错误</PageTitle>
 
-<div class="eg-error" role="alert">
-    <div class="eg-error-mark" aria-hidden="true">!</div>
-    <div>
-        <p class="eg-kicker">请求未完成</p>
-        <h1 class="eg-title">发生了点问题</h1>
-        <p class="eg-sub">页面处理请求时遇到异常，请稍后重试。如果问题持续存在，请提供请求 ID 以便排查。</p>
-    </div>
-    @if (ShowRequestId)
-    {
-        <div class="eg-error-request">
-            <span>请求 ID</span>
-            <code>@RequestId</code>
-        </div>
-    }
-    <div class="eg-error-note">
-        <strong>开发提示</strong>
-        <span>仅在本地调试时启用 Development 环境。生产环境不应公开详细异常信息，以免泄露敏感数据。</span>
-    </div>
+<div role="alert">
+    <AntDesign.Result Status="AntDesign.ResultStatus.Error" Title="请求未完成"
+                      SubTitle="页面处理请求时遇到异常，请稍后重试。如果问题持续存在，请提供请求 ID 以便排查。">
+        <Extra>
+            <a href="/" data-enhance-nav="false">返回仪表盘</a>
+        </Extra>
+        <ChildContent>
+            @if (ShowRequestId)
+            {
+                <div class="text-center">请求 ID <code>@RequestId</code></div>
+            }
+        </ChildContent>
+    </AntDesign.Result>
 </div>
 
 @code{
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
 
-    private string? RequestId { get; set; }
+    [PersistentState]
+    public string? RequestId { get; set; }
     private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
 
     protected override void OnInitialized() =>
-        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+        RequestId ??= Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
 }

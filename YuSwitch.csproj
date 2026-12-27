@@ -1,52 +1,53 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <!-- net8.0: cross-platform headless gateway (Linux/macOS/Docker).
-         net8.0-windows: same gateway plus the WinForms/WebView2 desktop shell. -->
-    <TargetFrameworks>net8.0;net8.0-windows</TargetFrameworks>
+    <!-- net10.0: cross-platform headless gateway (Linux/macOS/Docker).
+         net10.0-windows: same gateway plus the WinForms/WebView2 desktop shell. -->
+    <TargetFrameworks>net10.0;net10.0-windows</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <!-- WinExe: no console window pops up when double-clicked. -->
-    <OutputType Condition="'$(TargetFramework)' == 'net8.0-windows'">WinExe</OutputType>
+    <OutputType Condition="'$(TargetFramework)' == 'net10.0-windows'">WinExe</OutputType>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Binary version (shown in /health + the admin sidebar). The release
          pipeline overrides this with the git tag via -p:Version=<tag>. -->
     <Version>0.0.7</Version>
+    <AntDesignVersion>1.6.2</AntDesignVersion>
     <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
     <!-- Allow restore/build of the windows TFM on non-Windows CI runners. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <!-- Keep local publish output dirs out of the Web SDK's default item
          globs, or their appsettings/web.config get re-published nested. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);publish-*/**;publish/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);publish-*/**;publish/**;Frontend/**</DefaultItemExcludes>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AntDesign" Version="1.6.2" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.*">
+    <PackageReference Include="AntDesign" Version="$(AntDesignVersion)" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.*" />
-    <PackageReference Include="Serilog.AspNetCore" Version="8.0.*" />
-    <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="8.0.*" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+    <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.0.16" />
     <!-- Cross-platform desktop shell (macOS WKWebView, Windows/Linux WebView2/
          WebKitGTK). Included for both TFMs so Gui.PhotinoShell compiles
          everywhere; Windows still runs the WinForms shell for now. -->
     <PackageReference Include="Photino.NET" Version="4.0.16" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
     <!-- WinForms shell is Windows-only; the Photino shell (Gui/Photino) and
-         shared shell plumbing stay in the net8.0 build so macOS gets a GUI. -->
+         shared shell plumbing stay in the net10.0 build so macOS gets a GUI. -->
     <Compile Remove="Gui\WinForms\**\*.cs" />
   </ItemGroup>
 
@@ -61,15 +62,31 @@
     <!-- App icon: also embedded so the WinForms shell (window + tray) can
          load the same .ico at runtime from a single-file exe. -->
     <EmbeddedResource Include="icon.ico" />
+    <!-- Static web assets from NuGet are otherwise missing in a standalone executable. -->
+    <EmbeddedResource Include="$(NuGetPackageRoot)/antdesign/$(AntDesignVersion)/staticwebassets/css/ant-design-blazor.css"
+                      Link="wwwroot\_content\AntDesign\css\ant-design-blazor.css" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)/antdesign/$(AntDesignVersion)/staticwebassets/js/ant-design-blazor.js"
+                      Link="wwwroot\_content\AntDesign\js\ant-design-blazor.js" />
   </ItemGroup>
 
   <!-- The scoped-CSS bundle (YuSwitch.styles.css) is build-generated, so
        the static wwwroot glob above never sees it. Inject it into the embedded
        manifest so a lone single-file exe still serves component styles. -->
   <Target Name="EmbedScopedCssBundle" DependsOnTargets="BundleScopedCssFiles" BeforeTargets="AssignTargetPaths;_CalculateEmbeddedFilesManifestInputs">
+    <!-- The .NET 10 SDK only registers the script automatically when OutputType is Exe.
+         Embed it for WinExe and single-file deployments with no adjacent wwwroot. -->
+    <ItemGroup>
+      <EmbeddedResource Include="$(BlazorFrameworkStaticWebAssetRoot)\blazor.web.js" Link="wwwroot\_framework\blazor.web.js" />
+    </ItemGroup>
     <ItemGroup Condition="Exists('$(IntermediateOutputPath)scopedcss\bundle\$(TargetName).styles.css')">
       <EmbeddedResource Include="$(IntermediateOutputPath)scopedcss\bundle\$(TargetName).styles.css" Link="wwwroot\$(TargetName).styles.css" />
     </ItemGroup>
   </Target>
 
+  <!-- The WebView2 package references both UI stacks. This project only hosts WinForms. -->
+  <Target Name="RemoveUnusedWebViewWpf" BeforeTargets="ResolveAssemblyReferences" Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 </Project>

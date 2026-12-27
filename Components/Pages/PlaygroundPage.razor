@@ -18,15 +18,17 @@
     <div class="pg-config">
         <label class="eg-field">
             <span class="eg-label" id="playground-api-key-label">API Key</span>
-            <Select TItemValue="int" TItem="ApiKeyDto" DataSource="@keys" ItemValue="k => k.Id" ItemLabel="k => KeyLabel(k)" @bind-Value="selectedKeyId" OnSelectedItemChanged="OnKeySelected" Disabled="@(keys.Count == 0)" />
-                @if (allowedModels.Count == 0)
-                {
-                    <option value="">（无可用模型）</option>
-                }
-                @foreach (var m in allowedModels)
-                {
-                    <option value="@m.Name">@m.Name</option>
-                }
+            <Select TItemValue="int" TItem="ApiKeyDto" DataSource="@keys" ItemValue="k => k.Id" ItemLabel="k => KeyLabel(k)" @bind-Value="selectedKeyId" Placeholder="选择 API Key" @bind-Value:after="OnKeySelected" Disabled="@(busy || keys.Count == 0)" />
+            @if (keys.Count == 0)
+            {
+                <span class="eg-hint">请先在 API Key 管理中创建并启用密钥。</span>
+            }
+        </label>
+        <label class="eg-field">
+            <span class="eg-label">模型</span>
+            <Select TItemValue="string" TItem="ModelOption" DataSource="@allowedModels"
+                    ItemValue="m => m.Name" ItemLabel="m => m.Name" @bind-Value="model"
+                    EnableSearch Disabled="@(busy || allowedModels.Count == 0)" @bind-Value:after="ClearConversation" Placeholder="暂无可用模型" />
             @if (keys.Count > 0 && allowedModels.Count == 0)
             {
                 <span id="playground-model-hint" class="eg-hint">该 Key 的允许模型与当前服务配置没有交集——检查 Key 的模型白名单或服务的模型配置。</span>
@@ -35,18 +37,18 @@
         <div class="eg-field">
             <span class="eg-label">协议</span>
             <div class="pg-segmented">
-                <Button Type="@(protocol == "openai" ? ButtonType.Primary : ButtonType.Default)" OnClick='() => protocol = "openai"'>OpenAI</Button>
-                <Button Type="@(protocol == "anthropic" ? ButtonType.Primary : ButtonType.Default)" OnClick='() => protocol = "anthropic"'>Anthropic</Button>
+                <Button Type="@(protocol == "openai" ? ButtonType.Primary : ButtonType.Default)" Disabled="@busy" OnClick='() => protocol = "openai"'>OpenAI</Button>
+                <Button Type="@(protocol == "anthropic" ? ButtonType.Primary : ButtonType.Default)" Disabled="@busy" OnClick='() => protocol = "anthropic"'>Anthropic</Button>
             </div>
         </div>
         <div class="eg-form-grid cols-2">
             <label class="eg-field">
                 <span class="eg-label">Max Tokens</span>
-                <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="maxTokens" Min="1" />
+                <AntDesign.InputNumber @bind-Value="maxTokens" Min="1" />
             </label>
             <label class="eg-field">
                 <span class="eg-label">温度</span>
-                <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="temperature" Min="0" Max="2" Step="0.1" />
+                <AntDesign.InputNumber @bind-Value="temperature" Min="0" Max="2" Step="0.1" />
             </label>
         </div>
         <label class="eg-field">
@@ -56,31 +58,31 @@
 
         <div class="pg-switches">
             <div class="pg-switch-row">
-                <Switch @bind-Checked="stream" />
+                <Switch aria-label="流式输出" @bind-Checked="stream" />
                 <span id="playground-stream-label">流式输出</span>
             </div>
             <div class="pg-switch-row">
-                <Switch @bind-Checked="enableTools" />
+                <Switch aria-label="函数调用" @bind-Checked="enableTools" />
                 <span id="playground-tools-label">函数调用（get_weather）</span>
             </div>
         </div>
 
         <div class="eg-field">
             <span class="eg-label" id="playground-image-label">附加图片（仅当前消息）</span>
-            <InputFile aria-labelledby="playground-image-label" accept="image/*" OnChange="OnImageSelected" class="form-control" disabled="@(!CurrentModelSupportsVision)" />
+            <LocalFileButton Label="选择图片" Accept="image/*" OnChange="OnImageSelected" Disabled="@(busy || !CurrentModelSupportsVision)" />
             @if (!string.IsNullOrEmpty(imageDataUrl))
             {
                 <div class="pg-img-preview">
                     <img src="@imageDataUrl" alt="预览" />
                     <span class="eg-mono-dim">@imageName</span>
-                    <Button Danger="true" Type="ButtonType.Text" Icon="close" OnClick="ClearImage" />
+                    <Button Danger="true" Type="ButtonType.Text" Icon="close" Disabled="@busy" AriaLabel="移除图片" OnClick="ClearImage" />
                 </div>
             }
             <span class="eg-hint">@(CurrentModelSupportsVision ? "支持视觉输入的模型方可识别图片。" : "当前模型未标记视觉能力，图片上传已禁用。")</span>
         </div>
 
         <div class="pg-config-actions">
-            <Button Type="ButtonType.Primary" Class="pg-send" OnClick="Send" Loading="@busy" Disabled="@(busy || string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(model))">
+            <Button Type="ButtonType.Primary" Class="pg-send" OnClick="Send" Loading="@busy" Disabled="@(busy || string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(model) || (string.IsNullOrWhiteSpace(input) && string.IsNullOrEmpty(imageB64)))">
                 发送
             </Button>
             <Button Disabled="@busy" OnClick="ClearConversation">清空</Button>
@@ -92,36 +94,41 @@
         <div class="pg-input-row">
             <label class="eg-field" style="flex:1">
                 <span class="eg-label" id="playground-input-label">输入</span>
-                <TextArea id="playground-input" aria-label="测试输入" Rows="3" @bind-Value="input" Placeholder="说点什么..." />
+                <TextArea id="playground-input" aria-label="测试输入" Rows="3" BindOnInput="true" Disabled="@busy" @bind-Value="input" Placeholder="说点什么..." />
             </label>
         </div>
 
         <div class="pg-meta" role="status" aria-live="polite">
             @if (busy)
             {
-                <span class="eg-pill eg-pill-neutral"><span class="pg-pulse"></span>请求中…</span>
+                <Tag Color="@("processing")">请求中…</Tag>
+            }
+            else if (requestError is not null)
+            {
+                <Alert Type="AlertType.Error" Message="@requestError" ShowIcon="true" />
             }
             else if (done)
             {
-                <span class="eg-pill eg-pill-ok"><span class="pg-dot-ok"></span>完成</span>
+                <Tag Color="@("green")">完成</Tag>
             }
-            <span class="eg-pill eg-pill-outline">@(protocol == "openai" ? "OpenAI" : "Anthropic")</span>
-            <span class="eg-pill eg-pill-outline">@(stream ? "流式" : "非流式")</span>
+            <AntDesign.Tag>@(protocol == "openai" ? "OpenAI" : "Anthropic")</AntDesign.Tag>
+            <AntDesign.Tag>@(stream ? "流式" : "非流式")</AntDesign.Tag>
             @if (!string.IsNullOrEmpty(finishReason))
             {
-                <span class="eg-pill eg-pill-outline">finish: @finishReason</span>
+                <AntDesign.Tag>finish: @finishReason</AntDesign.Tag>
             }
         </div>
 
-        <div class="card pg-response-card" aria-live="polite">
-            <div class="card-header" id="playground-response-title">响应 @(string.IsNullOrEmpty(finishReason) ? "" : $" · {finishReason}")</div>
-            <div class="card-body">
+        <AntDesign.Card Class="pg-response-card">
+            <TitleTemplate><span id="playground-response-title">响应 @(string.IsNullOrEmpty(finishReason) ? "" : $" · {finishReason}")</span></TitleTemplate>
+            <ChildContent>
                 @if (!string.IsNullOrEmpty(reasoning))
                 {
-                    <details class="pg-reasoning" open="@string.IsNullOrEmpty(response)">
-                        <summary class="text-muted small" style="cursor:pointer">思考过程 (@reasoning.Length 字符)</summary>
-                        <pre class="pg-code">@reasoning</pre>
-                    </details>
+                    <AntDesign.Collapse Bordered="false" DefaultActiveKey="@(string.IsNullOrEmpty(response) ? new[] { "thinking" } : Array.Empty<string>())">
+                        <AntDesign.Panel Key="thinking" Header="@($"思考过程 ({reasoning.Length} 字符)")">
+                            <pre class="pg-code">@reasoning</pre>
+                        </AntDesign.Panel>
+                    </AntDesign.Collapse>
                 }
 
                 @if (toolCalls.Count > 0)
@@ -132,13 +139,12 @@
                     </div>
                 }
 
-                <pre class="pg-response" aria-labelledby="playground-response-title">@(string.IsNullOrEmpty(response) ? "（响应将显示在这里）" : response)</pre>
+                <pre aria-live="polite" class="pg-response" aria-labelledby="playground-response-title">@(string.IsNullOrEmpty(response) ? "（响应将显示在这里）" : response)</pre>
 
                 @if (done && string.IsNullOrEmpty(response) && toolCalls.Count == 0)
                 {
                     <Alert Type="AlertType.Warning" ShowIcon="true" Message="请求成功但没有正文输出。" />
                     <div class="small">
-                        请求成功但没有正文输出。
                         @if (finishReason == "length" || !string.IsNullOrEmpty(reasoning))
                         {
                             <text>该模型是推理（thinking）模型，Max Tokens=@maxTokens 的配额被「思考过程」消耗完了——请调大 Max Tokens（建议 ≥1024）再试。</text>
@@ -149,8 +155,8 @@
                         }
                     </div>
                 }
-            </div>
-        </div>
+            </ChildContent>
+        </AntDesign.Card>
     </div>
 </div>
 
@@ -166,6 +172,7 @@
     private string finishReason = "";
     private bool busy;
     private bool done;
+    private string? requestError;
 
     // Key/模型联动：Key 下拉来自 /admin/apikeys（仅启用的），模型下拉来自
     // /admin/services 的启用模型（含别名），并按所选 Key 的 AllowedModels 过滤。
@@ -252,15 +259,12 @@
             model = allowedModels.FirstOrDefault()?.Name ?? "";
     }
 
-    private void OnKeySelected(ApiKeyDto k) => ApplyKey(k);
-
-    private void OnKeyChanged(ChangeEventArgs e)
+    private void OnKeySelected()
     {
-        if (int.TryParse(e.Value?.ToString(), out var id) && keys.FirstOrDefault(k => k.Id == id) is { } k)
-            ApplyKey(k);
+        ClearConversation();
+        if (keys.FirstOrDefault(k => k.Id == selectedKeyId) is { } key)
+            ApplyKey(key);
     }
-
-    private void OnModelChanged(ChangeEventArgs e) => model = e.Value?.ToString() ?? "";
 
     /// <summary>当前选中模型是否标记了视觉能力（决定图片上传是否可用）。</summary>
     private bool CurrentModelSupportsVision =>
@@ -299,31 +303,32 @@
 
     private async Task Send()
     {
+        if (busy || (string.IsNullOrWhiteSpace(input) && string.IsNullOrEmpty(imageB64))) return;
         busy = true;
         done = false;
+        requestError = null;
         response = "";
         reasoning = "";
         finishReason = "";
         toolCalls.Clear();
         try
         {
-            // 用户消息先进入历史（本轮的图片只用于本次请求，不入历史）
-            history.Add(new Turn { Role = "user", Text = input });
             if (protocol == "openai")
                 await SendOpenAI();
             else
                 await SendAnthropic();
             done = true;
-            // 成功后才把助手回复追加进历史
+            // Both protocol builders already append this request after the previous turns.
             if (!string.IsNullOrEmpty(response))
+            {
+                history.Add(new Turn { Role = "user", Text = input });
                 history.Add(new Turn { Role = "assistant", Text = response });
+            }
+            ClearImage();
         }
         catch (Exception ex)
         {
-            // 失败时回滚刚追加的用户消息，避免历史中留下悬空 turn
-            if (history.Count > 0) history.RemoveAt(history.Count - 1);
-            response = "错误: " + ex.Message;
-            done = true;
+            requestError = ex.Message;
         }
         finally
         {
@@ -556,8 +561,16 @@
     {
         var file = e.File;
         if (file is null) return;
+        const int limit = 25 * 1024 * 1024;
+        if (!file.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) || file.Size > limit)
+        {
+            requestError = "请选择不超过 25 MB 的图片。";
+            return;
+        }
+        requestError = null;
         using var ms = new MemoryStream();
-        await file.OpenReadStream(maxAllowedSize: 25 * 1024 * 1024).CopyToAsync(ms);
+        await using var stream = file.OpenReadStream(maxAllowedSize: limit);
+        await stream.CopyToAsync(ms);
         var bytes = ms.ToArray();
         imageB64 = Convert.ToBase64String(bytes);
         imageMime = string.IsNullOrEmpty(file.ContentType) ? "image/png" : file.ContentType;
@@ -576,11 +589,13 @@
     private void ClearConversation()
     {
         history.Clear();
+        ClearImage();
         toolCalls.Clear();
         response = "";
         reasoning = "";
         finishReason = "";
         done = false;
+        requestError = null;
     }
 
     /// <summary>OpenAI 内容：无图时为纯字符串（保持原有路径），有图时为 text+image_url 数组。</summary>

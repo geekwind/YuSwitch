@@ -182,7 +182,7 @@ public class RuntimeAndProviderTests
         var chat = new ChatRequest { Model = req.Model, Stream = true };
         var method = typeof(ResponsesEndpoints).GetMethod("StreamResponses", BindingFlags.NonPublic | BindingFlags.Static)!;
         var idem = new BillingService.IdempotencyContext("test-request", "srv-test", false, "");
-        var task = (Task<IResult>)method.Invoke(null!, new object[] { ctx, gateway, chat, req, "open", (ApiKeyEntity?)null, new BillingService(dbf), config, idem, CancellationToken.None })!;
+        var task = (Task<IResult>)method.Invoke(null!, new object?[] { ctx, gateway, chat, req, "open", (ApiKeyEntity?)null, new BillingService(dbf), config, idem, CancellationToken.None })!;
         var result = await task;
         await result.ExecuteAsync(ctx);
         Assert.Equal(404, ctx.Response.StatusCode);

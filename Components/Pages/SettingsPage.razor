@@ -15,24 +15,24 @@
 </div>
 
 <div class="eg-settings">
-    <div class="eg-settings-tabs" role="tablist" aria-label="设置分类">
-        <button type="button" class="@TabClass("basic")" role="tab" aria-selected="@(activeTab == "basic")" aria-controls="sec-basic" @onclick='() => activeTab = "basic"'>基础信息</button>
-        <button type="button" class="@TabClass("net")" role="tab" aria-selected="@(activeTab == "net")" aria-controls="sec-net" @onclick='() => activeTab = "net"'>监听 · 网络</button>
-        <button type="button" class="@TabClass("update")" role="tab" aria-selected="@(activeTab == "update")" aria-controls="sec-update" @onclick='() => activeTab = "update"'>检查更新</button>
-        <button type="button" class="@TabClass("websearch")" role="tab" aria-selected="@(activeTab == "websearch")" aria-controls="sec-websearch" @onclick='() => activeTab = "websearch"'>联网搜索</button>
-        <button type="button" class="@TabClass("probe")" role="tab" aria-selected="@(activeTab == "probe")" aria-controls="sec-probe" @onclick='() => activeTab = "probe"'>健康探测</button>
-        <button type="button" class="@TabClass("lb")" role="tab" aria-selected="@(activeTab == "lb")" aria-controls="sec-lb" @onclick='() => activeTab = "lb"'>负载均衡 · 熔断</button>
-        <button type="button" class="@TabClass("backup")" role="tab" aria-selected="@(activeTab == "backup")" aria-controls="sec-backup" @onclick='() => activeTab = "backup"'>配置备份</button>
-    </div>
+    <AntDesign.Tabs @bind-ActiveKey="activeTab" Class="console-tabs" Animated="false">
+            <AntDesign.TabPane Key="basic"><TabTemplate>基础信息</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="net"><TabTemplate>监听 · 网络</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="update"><TabTemplate>检查更新</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="websearch"><TabTemplate>联网搜索</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="probe"><TabTemplate>健康探测</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="lb"><TabTemplate>负载均衡 · 熔断</TabTemplate></AntDesign.TabPane>
+            <AntDesign.TabPane Key="backup"><TabTemplate>配置备份</TabTemplate></AntDesign.TabPane>
+        </AntDesign.Tabs>
 
     <div class="eg-settings-body">
 
         @if (activeTab == "basic")
         {
         <section id="sec-basic" class="eg-settings-card">
-            <div class="card">
-                <div class="card-header">基础信息</div>
-                <div class="card-body">
+            <AntDesign.Card>
+                <TitleTemplate>基础信息</TitleTemplate>
+                <ChildContent>
                     <div class="eg-form-grid cols-2">
                         <label class="eg-field">
                             <span class="eg-label">软件名称</span>
@@ -41,24 +41,21 @@
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">副标题 / 描述</span>
-                            <input class="form-control" @bind="subtitle" placeholder="@AppSettingsService.DefaultSubtitle" />
+                            <AntDesign.Input @bind-Value="subtitle" Placeholder="@AppSettingsService.DefaultSubtitle" />
                         </label>
                     </div>
 
                     <div class="eg-section-head"><span class="eg-label" style="margin:0">Logo</span></div>
-                    <div class="eg-logo-picker">
-                        <label class="eg-logo-opt @(logoType == "auto" ? "active" : "")">
-                            <input type="radio" name="logoType" checked="@(logoType == "auto")" @onchange='() => logoType = "auto"' />
+                    <AntDesign.RadioGroup TValue="string" @bind-Value="logoType" Class="eg-logo-picker">
+                        <AntDesign.Radio TValue="string" Value="@("auto")">
                             <span class="eg-logo-preview eg-logo-auto">@BrandInitials</span>
                             <span class="eg-logo-name">默认字母</span>
-                        </label>
-                        <label class="eg-logo-opt @(logoType == "emoji" ? "active" : "")">
-                            <input type="radio" name="logoType" checked="@(logoType == "emoji")" @onchange='() => logoType = "emoji"' />
+                        </AntDesign.Radio>
+                        <AntDesign.Radio TValue="string" Value="@("emoji")">
                             <span class="eg-logo-preview">@(logoType == "emoji" && !string.IsNullOrEmpty(logoEmoji) ? logoEmoji : "😀")</span>
                             <span class="eg-logo-name">Emoji</span>
-                        </label>
-                        <label class="eg-logo-opt @(logoType == "image" ? "active" : "")">
-                            <input type="radio" name="logoType" checked="@(logoType == "image")" @onchange='() => logoType = "image"' />
+                        </AntDesign.Radio>
+                        <AntDesign.Radio TValue="string" Value="@("image")">
                             <span class="eg-logo-preview">
                                 @if (!string.IsNullOrEmpty(logoImage))
                                 { <img src="@logoImage" alt="logo" /> }
@@ -66,173 +63,183 @@
                                 { <Icon Name="image" Size="20" /> }
                             </span>
                             <span class="eg-logo-name">上传图片</span>
-                        </label>
-                    </div>
+                        </AntDesign.Radio>
+                    </AntDesign.RadioGroup>
 
                     @if (logoType == "emoji")
                     {
                         <label class="eg-field mt-3">
                             <span class="eg-label">选择一个 Emoji</span>
-                            <input class="form-control" style="max-width:200px" @bind="logoEmoji" maxlength="4" placeholder="🚀" />
+                            <AntDesign.Input Style="max-width:200px" @bind-Value="logoEmoji" MaxLength="4" Placeholder="🚀" />
                         </label>
                     }
                     else if (logoType == "image")
                     {
                         <label class="eg-field mt-3">
                             <span class="eg-label">上传 Logo 图片（建议正方形 PNG，&lt;100KB）</span>
-                            <InputFile class="form-control" style="max-width:340px" OnChange="OnLogoFile" accept="image/*" />
+                            <LocalFileButton Label="选择标志图片" OnChange="OnLogoFile" Accept="image/*" />
                         </label>
                     }
 
                     <div class="eg-drawer-foot" style="border-top:none;border-bottom:1px solid var(--eg-border);padding-left:0;padding-right:0;margin-top:20px">
                         <span class="eg-hint">保存后立即更新界面外观</span>
                         <span class="eg-drawer-foot-btns">
-                            <button type="button" class="btn btn-outline-secondary" aria-label="恢复基础设置默认值" @onclick="Reset" disabled="@saving">恢复默认</button>
-                            <button type="button" class="btn btn-primary" @onclick="Save" disabled="@saving">
-                                @if (saving) { <span class="spinner-border spinner-border-sm"></span> } else { <text>保存</text> }
-                            </button>
+                            <AntDesign.Button AriaLabel="恢复基础设置默认值" OnClick="Reset" Disabled="@saving">恢复默认</AntDesign.Button>
+                            <AntDesign.Button OnClick="Save" Disabled="@saving" Type="AntDesign.ButtonType.Primary">
+                                @if (saving) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> } else { <text>保存</text> }
+                            </AntDesign.Button>
                         </span>
                     </div>
                     @if (saved)
                     {
-                        <div class="alert alert-info py-2 small mt-3 mb-0">已保存，界面已更新。</div>
+                        <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small mt-3 mb-0">
+                            <MessageTemplate>已保存，界面已更新。</MessageTemplate>
+                        </AntDesign.Alert>
                     }
-                </div>
-            </div>
+                </ChildContent>
+            </AntDesign.Card>
         </section>
         }
 
         @if (activeTab == "net")
         {
         <section id="sec-net" class="eg-settings-card">
-            <div class="card">
-                <div class="card-header">监听 / 网络</div>
-                <div class="card-body">
+            <AntDesign.Card>
+                <TitleTemplate>监听 / 网络</TitleTemplate>
+                <ChildContent>
                     <div class="eg-form-grid cols-2">
                         <label class="eg-field">
                             <span class="eg-label">监听地址 <HelpIcon Text="网关绑定的网卡。localhost/127.0.0.1=仅本机；0.0.0.0 或 +=所有网卡（局域网可访问，需先设管理令牌）；或具体 IP。保存后需重启。" /></span>
-                            <input class="form-control" @bind="listenHost" placeholder="localhost" />
+                            <AntDesign.Input @bind-Value="listenHost" Placeholder="localhost" />
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">监听端口 <HelpIcon Text="1–65535，默认 5078。被占用时启动会提示。保存后需重启。" /></span>
-                            <input class="form-control" type="number" @bind="listenPort" placeholder="5078" />
+                            <AntDesign.Input @bind-Value="listenPort" Placeholder="5078" Type="AntDesign.InputType.Number" />
                         </label>
                     </div>
                     @if (HostIsNonLoopback)
                     {
-                        <div class="alert alert-warning py-2 small">
-                            非 <code>localhost</code> 地址会让网关对局域网开放。远程访问管理界面必须先设置下方的「管理令牌」，否则远程请求会被拒绝。
-                        </div>
+                        <AntDesign.Alert Type="AntDesign.AlertType.Warning" ShowIcon="true" Class="console-alert py-2 small">
+                            <MessageTemplate>非 <code>localhost</code> 地址会让网关对局域网开放。远程访问管理界面需要管理员账号或管理令牌。请确保管理员密码足够强。</MessageTemplate>
+                        </AntDesign.Alert>
                     }
                     <label class="eg-field">
-                        <span class="eg-label">管理令牌 (Admin Token) <HelpIcon Text="保护 /admin 与管理界面。本机访问始终免令牌；远程须携带 ?admin_token= 或 X-Admin-Token。留空=远程一律拒绝。保存后立即生效。" /></span>
+                        <span class="eg-label">管理令牌 (Admin Token) <HelpIcon Text="保护 /admin 与管理界面。本机访问始终免令牌；远程可用管理员账号登录，或使用 X-Admin-Token 请求头。保存后立即生效。" /></span>
                         <div class="d-flex gap-2 align-items-start">
-                            <input class="form-control font-monospace" type="password"
-                                   @bind="adminToken" placeholder="@(adminTokenSet ? "已设置（留空保持不变）" : "未设置（本机访问无需令牌）")" />
+                            <AntDesign.InputPassword Class="font-monospace" @bind-Value="adminToken" Placeholder="@(adminTokenSet ? "已设置（留空保持不变）" : "未设置（本机访问无需令牌）")" />
                             @if (adminTokenSet)
                             {
-                                <button type="button" class="btn btn-outline-secondary btn-sm" style="margin-top:1px" aria-label="清除管理令牌" @onclick="ClearToken" disabled="@saving">清除令牌</button>
+                                <AntDesign.Button Style="margin-top:1px" AriaLabel="清除管理令牌" OnClick="ClearToken" Disabled="@saving" Size="AntDesign.ButtonSize.Small">清除令牌</AntDesign.Button>
                             }
                         </div>
                         <span class="eg-hint">
-                            保护 <code>/admin</code> 与管理界面。本机 (localhost) 访问始终无需令牌；设置后，远程访问需携带
-                            <code>?admin_token=令牌</code> 或 <code>X-Admin-Token</code> 请求头。未设置时，远程访问一律拒绝。
+                            保护 <code>/admin</code> 与管理界面。本机 (localhost) 访问始终无需令牌；远程用户可通过管理员账号登录。设置令牌后也可使用
+                            <code>X-Admin-Token</code> 请求头。留空保存会保留现有令牌。
                         </span>
                     </label>
                     <div class="eg-field-switch" style="margin:14px 0">
-                        <input class="form-check-input" type="checkbox" role="switch" id="allowOpenGateway" @bind="allowOpenGateway" />
-                        <label class="form-check-label" for="allowOpenGateway" style="margin:0">允许无 API Key 匿名调用网关</label>
+                        <label class="form-check-label console-switch-label" style="margin:0">
+                            <AntDesign.Switch @bind-Checked="allowOpenGateway" />
+                            <span>允许无 API Key 匿名调用网关</span>
+                        </label>
                         <HelpIcon Text="仅建议本机或受保护网络使用。关闭时未配置任何 API Key 也会拒绝 /v1 请求。" />
                     </div>
-                    <div class="alert alert-info py-2 small">
-                        监听地址与端口仅在启动时读取，<b>保存后需重启服务才能生效</b>。管理令牌保存后立即生效。
-                    </div>
+                    <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small">
+                        <MessageTemplate>监听地址与端口仅在启动时读取，<b>保存后需重启服务才能生效</b>。管理令牌保存后立即生效。</MessageTemplate>
+                    </AntDesign.Alert>
                     <div class="eg-drawer-foot" style="border-top:none;border-bottom:1px solid var(--eg-border);padding-left:0;padding-right:0">
                         <span></span>
                         <span class="eg-drawer-foot-btns">
-                            <button type="button" class="btn btn-primary" @onclick="Save" disabled="@(saving || restarting)">
-                                @if (saving) { <span class="spinner-border spinner-border-sm"></span> } else { <text>保存</text> }
-                            </button>
-                            <button class="btn btn-outline-primary" @onclick="Restart" disabled="@(saving || restarting)">
-                                @if (restarting) { <span class="spinner-border spinner-border-sm"></span> <text>重启中…</text> }
+                            <AntDesign.Button OnClick="Save" Disabled="@(saving || restarting)" Type="AntDesign.ButtonType.Primary">
+                                @if (saving) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> } else { <text>保存</text> }
+                            </AntDesign.Button>
+                            <AntDesign.Button OnClick="Restart" Disabled="@(saving || restarting)">
+                                @if (restarting) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> <text>重启中…</text> }
                                 else { <text>重启服务</text> }
-                            </button>
+                            </AntDesign.Button>
                         </span>
                     </div>
                     @if (restartMsg != null)
                     {
-                        <div class="alert alert-info py-2 small mt-3 mb-0">@restartMsg</div>
+                        <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small mt-3 mb-0">
+                            <MessageTemplate>@restartMsg</MessageTemplate>
+                        </AntDesign.Alert>
                     }
-                </div>
-            </div>
+                </ChildContent>
+            </AntDesign.Card>
         </section>
         }
 
         @if (activeTab == "update")
         {
         <section id="sec-update" class="eg-settings-card">
-            <div class="card">
-                <div class="card-header">检查更新</div>
-                <div class="card-body">
+            <AntDesign.Card>
+                <TitleTemplate>检查更新</TitleTemplate>
+                <ChildContent>
                     <div class="eg-section-head">
                         <span>当前版本 <code>v@(AppInfo.Version)</code></span>
                     </div>
                     <div class="d-flex gap-2 flex-wrap align-items-center mt-2">
-                        <button class="btn btn-primary" @onclick="CheckUpdate" disabled="@(updateChecking || updateApplying)">
-                            @if (updateChecking) { <span class="spinner-border spinner-border-sm"></span> <text>检查中…</text> }
+                        <AntDesign.Button OnClick="CheckUpdate" Disabled="@(updateChecking || updateApplying)" Type="AntDesign.ButtonType.Primary">
+                            @if (updateChecking) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> <text>检查中…</text> }
                             else { <text>检查更新</text> }
-                        </button>
+                        </AntDesign.Button>
                         @if (updateAvailable)
                         {
-                            <button class="btn btn-success" @onclick="ApplyUpdate" disabled="@(updateApplying)">
-                                @if (updateApplying) { <span class="spinner-border spinner-border-sm"></span> <text>更新中…</text> }
+                            <AntDesign.Button OnClick="ApplyUpdate" Disabled="@(updateApplying)" Type="AntDesign.ButtonType.Primary">
+                                @if (updateApplying) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> <text>更新中…</text> }
                                 else { <text>立即更新</text> }
-                            </button>
+                            </AntDesign.Button>
                         }
                     </div>
                     @if (updateMsg != null)
                     {
-                        <div class="alert @updateAlert py-2 small mt-3 mb-0" style="white-space:pre-line">@updateMsg</div>
+                        <AntDesign.Alert Type="@(updateAlert == "alert-danger" ? AntDesign.AlertType.Error : updateAlert == "alert-success" ? AntDesign.AlertType.Success : AntDesign.AlertType.Info)" ShowIcon="true" Class="console-alert py-2 small mt-3 mb-0">
+                            <MessageTemplate>@updateMsg</MessageTemplate>
+                        </AntDesign.Alert>
                     }
-                </div>
-            </div>
+                </ChildContent>
+            </AntDesign.Card>
         </section>
         }
 
         @if (activeTab == "websearch")
         {
         <section id="sec-websearch" class="eg-settings-card">
-            <div class="card">
-                <div class="card-header">联网搜索</div>
-                <div class="card-body">
+            <AntDesign.Card>
+                <TitleTemplate>联网搜索</TitleTemplate>
+                <ChildContent>
                     <label class="eg-field">
                         <span class="eg-label">全局 Tavily API Key</span>
                         <div class="d-flex gap-2 align-items-start">
-                            <input class="form-control font-monospace" type="password"
-                                   @bind="wsTavilyKey" placeholder="@(wsTavilyKeySet ? "已设置（留空保持不变）" : "未设置（留空则禁用网关侧联网搜索）")" />
+                            <AntDesign.InputPassword Class="font-monospace" BindOnInput="true" @bind-Value="wsTavilyKey" Placeholder="@(wsTavilyKeySet ? "已设置（留空保持不变）" : "未设置（留空则禁用网关侧联网搜索）")" />
                             @if (wsTavilyKeySet)
                             {
-                                <button type="button" class="btn btn-outline-secondary btn-sm" style="margin-top:1px" aria-label="清除 Tavily API Key" @onclick="ClearWsKey" disabled="@saving">清除</button>
+                                <AntDesign.Button Style="margin-top:1px" AriaLabel="清除 Tavily API Key" OnClick="ClearWsKey" Disabled="@saving" Size="AntDesign.ButtonSize.Small">清除</AntDesign.Button>
                             }
                         </div>
                         <span class="eg-hint">
                             网关侧联网搜索默认使用此 Key（Tavily）；服务可在「服务 → 编辑 → 联网搜索」里按服务覆盖。留空且服务未配置自己的 Key 时，<code>web_search</code> 工具会被剥离、不执行搜索。
                         </span>
                     </label>
-                </div>
-            </div>
+                    <AntDesign.Button OnClick="SaveSearchKey" Loading="@saving" Type="AntDesign.ButtonType.Primary"
+                                      Disabled="@string.IsNullOrWhiteSpace(wsTavilyKey)" Class="mt-3">保存搜索密钥</AntDesign.Button>
+                </ChildContent>
+            </AntDesign.Card>
         </section>
         }
 
         @if (activeTab == "probe")
         {
         <section id="sec-probe" class="eg-settings-card">
-            <div class="card">
-                <div class="card-header">健康探测</div>
-                <div class="card-body">
+            <AntDesign.Card>
+                <TitleTemplate>健康探测</TitleTemplate>
+                <ChildContent>
                     <div class="eg-field-switch" style="margin-bottom:10px">
-                        <input class="form-check-input" type="checkbox" role="switch" id="probeEnabled" @bind="probeEnabled" />
-                        <label class="form-check-label" for="probeEnabled" style="margin:0">启用主动健康探测</label>
+                        <label class="form-check-label console-switch-label" style="margin:0">
+                            <AntDesign.Switch @bind-Checked="probeEnabled" />
+                            <span>启用主动健康探测</span>
+                        </label>
                         <HelpIcon Text="后台定时探测所有启用服务的连通性（优先用免费的 /models，否则发 1 token 测试请求，会消耗少量上游调用）。" />
                     </div>
                     <p class="eg-hint" style="margin-top:0">
@@ -241,116 +248,117 @@
                     </p>
                     <label class="eg-field">
                         <span class="eg-label">探测间隔（秒） <HelpIcon Text="30–86400，默认 300（5 分钟）。保存后立即生效，无需重启。" /></span>
-                        <input class="form-control" style="max-width:200px" type="number" min="30" max="86400" @bind="probeIntervalS" />
+                        <AntDesign.Input Style="max-width:200px" min="30" max="86400" @bind-Value="probeIntervalS" Type="AntDesign.InputType.Number" />
                         <span class="eg-hint">30–86400，默认 300（5 分钟）。</span>
                     </label>
-                    <button class="btn btn-primary mt-2" @onclick="SaveProbe" disabled="@saving">
-                        @if (saving) { <span class="spinner-border spinner-border-sm"></span> } else { <text>保存</text> }
-                    </button>
-                </div>
-            </div>
+                    <AntDesign.Button OnClick="SaveProbe" Disabled="@saving" Type="AntDesign.ButtonType.Primary" Class="mt-2">
+                        @if (saving) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> } else { <text>保存</text> }
+                    </AntDesign.Button>
+                </ChildContent>
+            </AntDesign.Card>
         </section>
         }
 
         @if (activeTab == "lb")
         {
         <section id="sec-lb" class="eg-settings-card">
-            <div class="card">
-                <div class="card-header">负载均衡 / 熔断调优</div>
-                <div class="card-body">
+            <AntDesign.Card>
+                <TitleTemplate>负载均衡 / 熔断调优</TitleTemplate>
+                <ChildContent>
                     <p class="eg-hint">
                         自适应负载均衡与熔断参数，保存后立即生效，无需重启。数值会按服务端允许范围自动修正。
                     </p>
                     <div class="eg-tuning-grid">
                         <label class="eg-field">
                             <span class="eg-label">EWMA 平滑系数 <HelpIcon Text="0.01–1，默认 0.3。越大越偏向近期延迟（对突发波动更敏感）。" /></span>
-                            <input class="form-control" type="number" step="0.01" min="0.01" max="1" @bind="lbEwmaAlpha" />
+                            <AntDesign.Input step="0.01" min="0.01" max="1" @bind-Value="lbEwmaAlpha" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">0.01–1</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">熔断失败阈值 <HelpIcon Text="连续硬失败达到该次数即熔断（1–100，默认 3）。429 不计入硬失败。" /></span>
-                            <input class="form-control" type="number" min="1" max="100" @bind="breakerFailureThreshold" />
+                            <AntDesign.Input min="1" max="100" @bind-Value="breakerFailureThreshold" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">1–100</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">熔断冷却基数（秒） <HelpIcon Text="首次冷却秒数，后续按 ×1 / ×3 / ×6 递增、上限 300（1–3600，默认 10）。" /></span>
-                            <input class="form-control" type="number" min="1" max="3600" @bind="breakerCooldownBaseS" />
+                            <AntDesign.Input min="1" max="3600" @bind-Value="breakerCooldownBaseS" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">1–3600</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">429 惩罚（毫秒） <HelpIcon Text="429 窗口内对该渠道的附加评分扣分（0–1000000，默认 400）。" /></span>
-                            <input class="form-control" type="number" min="0" max="1000000" @bind="breaker429PenaltyMs" />
+                            <AntDesign.Input min="0" max="1000000" @bind-Value="breaker429PenaltyMs" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">0–1×10⁶</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">429 窗口（秒） <HelpIcon Text="一次 429 影响评分的时长（1–3600，默认 30）。" /></span>
-                            <input class="form-control" type="number" min="1" max="3600" @bind="breaker429WindowS" />
+                            <AntDesign.Input min="1" max="3600" @bind-Value="breaker429WindowS" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">1–3600</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">在途惩罚（毫秒） <HelpIcon Text="每个进行中请求的附加扣分，用于避免扎堆（0–1000000，默认 500）。" /></span>
-                            <input class="form-control" type="number" min="0" max="1000000" @bind="inFlightPenaltyMs" />
+                            <AntDesign.Input min="0" max="1000000" @bind-Value="inFlightPenaltyMs" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">0–1×10⁶</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">EWMA 衰减（秒） <HelpIcon Text="延迟回归基线的时间常数 τ（0.1–3600，默认 4）。" /></span>
-                            <input class="form-control" type="number" step="0.1" min="0.1" max="3600" @bind="ewmaDecayS" />
+                            <AntDesign.Input step="0.1" min="0.1" max="3600" @bind-Value="ewmaDecayS" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">0.1–3600</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">渠道粘性系数 <HelpIcon Text="优先继续用上次成功的渠道，除非其评分超过最优渠道的该倍数才切换（保留上游 prompt cache）。1=关闭粘性（1–100，默认 2）。" /></span>
-                            <input class="form-control" type="number" step="0.1" min="1" max="100" @bind="lbStickyFactor" />
+                            <AntDesign.Input step="0.1" min="1" max="100" @bind-Value="lbStickyFactor" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">1–100</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">默认请求超时（秒） <HelpIcon Text="服务未单独设置超时时使用的上游请求超时（5–3600，默认 120）。" /></span>
-                            <input class="form-control" type="number" min="5" max="3600" @bind="requestTimeoutDefaultS" />
+                            <AntDesign.Input min="5" max="3600" @bind-Value="requestTimeoutDefaultS" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">5–3600</span>
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">日志保留天数 <HelpIcon Text="调用日志保留天数（1–365，默认 30）。" /></span>
-                            <input class="form-control" type="number" min="1" max="365" @bind="usageLogRetentionDays" />
+                            <AntDesign.Input min="1" max="365" @bind-Value="usageLogRetentionDays" Type="AntDesign.InputType.Number" />
                             <span class="eg-range">1–365</span>
                         </label>
                     </div>
                     <div class="eg-field-switch" style="margin:14px 0">
-                        <input class="form-check-input" type="checkbox" role="switch" id="rateLimitEnabled" @bind="rateLimitEnabled" />
-                        <label class="form-check-label" for="rateLimitEnabled" style="margin:0">启用速率限制</label>
+                        <label class="form-check-label console-switch-label" style="margin:0">
+                            <AntDesign.Switch @bind-Checked="rateLimitEnabled" />
+                            <span>启用速率限制</span>
+                        </label>
                         <HelpIcon Text="总开关：开启后各服务的 QPS/QPM/并发 才会生效；关闭则全部不限。" />
                     </div>
-                    <button class="btn btn-primary" @onclick="SaveTuning" disabled="@saving">
-                        @if (saving) { <span class="spinner-border spinner-border-sm"></span> } else { <text>保存</text> }
-                    </button>
-                </div>
-            </div>
+                    <AntDesign.Button OnClick="SaveTuning" Disabled="@saving" Type="AntDesign.ButtonType.Primary">
+                        @if (saving) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> } else { <text>保存</text> }
+                    </AntDesign.Button>
+                </ChildContent>
+            </AntDesign.Card>
         </section>
         }
 
         @if (activeTab == "backup")
         {
         <section id="sec-backup" class="eg-settings-card">
-            <div class="card">
-                <div class="card-header">配置备份</div>
-                <div class="card-body">
+            <AntDesign.Card>
+                <TitleTemplate>配置备份</TitleTemplate>
+                <ChildContent>
                     <p class="eg-hint">
                         导出全部服务、模型与 API Key 为 JSON 文件（含上游密钥明文，请妥善保管）；
                         导入为增量合并：同名服务、相同 Key 值会跳过，不会覆盖现有配置。
                     </p>
                     <div class="d-flex gap-2 align-items-center flex-wrap">
-                        <button class="btn btn-outline-primary" @onclick="ExportConfig" disabled="@exporting">
-                            @if (exporting) { <span class="spinner-border spinner-border-sm"></span> } else { <text>导出配置</text> }
-                        </button>
-                        <label class="btn btn-outline-secondary mb-0">
-                            导入配置
-                            <InputFile OnChange="ImportConfig" accept=".json" style="display:none" />
-                        </label>
+                        <AntDesign.Button OnClick="ExportConfig" Disabled="@exporting">
+                            @if (exporting) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> } else { <text>导出配置</text> }
+                        </AntDesign.Button>
+                        <LocalFileButton Label="导入配置" OnChange="ImportConfig" Accept=".json" />
                     </div>
                     @if (importMsg != null)
                     {
-                        <div class="alert alert-info py-2 small mt-3 mb-0">@importMsg</div>
+                        <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small mt-3 mb-0">
+                            <MessageTemplate>@importMsg</MessageTemplate>
+                        </AntDesign.Alert>
                     }
-                </div>
-            </div>
+                </ChildContent>
+            </AntDesign.Card>
         </section>
         }
 
@@ -359,7 +367,6 @@
 
 @code {
     private string activeTab = "basic";
-    private string TabClass(string tab) => "eg-settings-tab" + (activeTab == tab ? " active" : "");
 
     private string appName = "";
     private string subtitle = "";
@@ -434,11 +441,6 @@
 
     private bool HostIsNonLoopback => !IsLoopbackHost(listenHost);
 
-    private static string ValidatePort(string? raw) =>
-        int.TryParse(raw, out var p) && p is > 0 and <= 65535
-            ? p.ToString()
-            : AppSettingsService.DefaultListenPort.ToString();
-
     private string BrandInitials
     {
         get
@@ -467,52 +469,82 @@
         logoImage = $"data:{file.ContentType};base64,{Convert.ToBase64String(ms.ToArray())}";
     }
 
-    private async Task Save()
+    private async Task SaveSearchKey()
     {
+        if (saving || string.IsNullOrWhiteSpace(wsTavilyKey)) return;
         saving = true;
-        saved = false;
         try
         {
-            var logoValue = logoType switch
+            var payload = new Dictionary<string, string> { [AppSettingsService.KeyWebSearchTavilyKey] = wsTavilyKey.Trim() };
+            using var result = await Http.PutAsJsonAsync("/admin/settings", payload);
+            if (!result.IsSuccessStatusCode) { Toasts.Error("搜索密钥保存失败。"); return; }
+            wsTavilyKey = "";
+            wsTavilyKeySet = !string.IsNullOrEmpty(Settings.WebSearchTavilyKey);
+            Toasts.Ok("搜索密钥已保存");
+        }
+        catch (HttpRequestException) { Toasts.Error("无法连接网关，请重试。"); }
+        finally { saving = false; }
+    }
+
+    private async Task Save()
+    {
+        if (saving) return;
+        var network = activeTab == "net";
+        var payload = new Dictionary<string, string>();
+        if (network)
+        {
+            if (!int.TryParse(listenPort, out var port) || port is < 1 or > 65535)
+            {
+                Toasts.Error("监听端口必须是 1 到 65535 之间的整数。");
+                return;
+            }
+            payload[AppSettingsService.KeyListenHost] = string.IsNullOrWhiteSpace(listenHost)
+                ? AppSettingsService.DefaultListenHost : listenHost.Trim();
+            payload[AppSettingsService.KeyListenPort] = port.ToString();
+            payload[AppSettingsService.KeyAllowOpenGateway] = allowOpenGateway ? "true" : "false";
+            if (!string.IsNullOrWhiteSpace(adminToken))
+                payload[AppSettingsService.KeyAdminToken] = adminToken.Trim();
+        }
+        else
+        {
+            payload[AppSettingsService.KeyAppName] = string.IsNullOrWhiteSpace(appName)
+                ? AppSettingsService.DefaultAppName : appName.Trim();
+            payload[AppSettingsService.KeySubtitle] = subtitle.Trim();
+            payload[AppSettingsService.KeyLogoType] = logoType;
+            payload[AppSettingsService.KeyLogoValue] = logoType switch
             {
                 "emoji" => logoEmoji.Trim(),
                 "image" => logoImage,
                 _ => "",
             };
-            var payload = new Dictionary<string, string>
+        }
+
+        saving = true;
+        saved = false;
+        try
+        {
+            using var resp = await Http.PutAsJsonAsync("/admin/settings", payload);
+            if (!resp.IsSuccessStatusCode)
             {
-                [AppSettingsService.KeyAppName] = string.IsNullOrWhiteSpace(appName) ? AppSettingsService.DefaultAppName : appName.Trim(),
-                [AppSettingsService.KeySubtitle] = subtitle.Trim(),
-                [AppSettingsService.KeyLogoType] = logoType,
-                [AppSettingsService.KeyLogoValue] = logoValue,
-                [AppSettingsService.KeyListenHost] = string.IsNullOrWhiteSpace(listenHost) ? AppSettingsService.DefaultListenHost : listenHost.Trim(),
-                [AppSettingsService.KeyListenPort] = ValidatePort(listenPort),
-                [AppSettingsService.KeyAllowOpenGateway] = allowOpenGateway ? "true" : "false",
-            };
-            // Blank token input = keep unchanged (use 清除令牌 to actually clear).
-            if (!string.IsNullOrWhiteSpace(adminToken))
-                payload[AppSettingsService.KeyAdminToken] = adminToken.Trim();
-            // Blank Tavily key input = keep unchanged (use 清除联网搜索 Key to clear).
-            if (!string.IsNullOrWhiteSpace(wsTavilyKey))
-                payload[AppSettingsService.KeyWebSearchTavilyKey] = wsTavilyKey.Trim();
-            var resp = await Http.PutAsJsonAsync("/admin/settings", payload);
-            if (resp.IsSuccessStatusCode)
+                Toasts.Error(await resp.Content.ReadAsStringAsync());
+                return;
+            }
+            if (network)
             {
-                appName = Settings.AppName;
-                subtitle = Settings.Subtitle;
                 listenHost = Settings.ListenHost;
                 listenPort = Settings.ListenPort.ToString();
                 adminToken = "";
                 adminTokenSet = !string.IsNullOrEmpty(Settings.AdminToken);
-                wsTavilyKey = "";
-                wsTavilyKeySet = !string.IsNullOrEmpty(Settings.WebSearchTavilyKey);
-                saved = true;
             }
             else
             {
-                Toasts.Error(await resp.Content.ReadAsStringAsync());
+                appName = Settings.AppName;
+                subtitle = Settings.Subtitle;
+                saved = true;
             }
+            Toasts.Ok("设置已保存");
         }
+        catch (HttpRequestException) { Toasts.Error("无法连接网关，请重试。"); }
         finally { saving = false; }
     }
 
@@ -710,7 +742,7 @@
             {
                 adminToken = "";
                 adminTokenSet = false;
-                saved = true;
+                Toasts.Ok("管理令牌已清除");
             }
         }
         finally { saving = false; }
@@ -729,7 +761,7 @@
             {
                 wsTavilyKey = "";
                 wsTavilyKeySet = false;
-                saved = true;
+                Toasts.Ok("搜索密钥已清除");
             }
         }
         finally { saving = false; }

@@ -17,96 +17,102 @@
 
 @if (services is null)
 {
-    <p><span class="spinner-border spinner-border-sm"></span> 加载中...</p>
+    <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 加载中...</p>
 }
 else if (services.Count == 0)
 {
-    <div class="alert alert-info">还没有配置任何服务。点击「新建服务」或<a href="">回到仪表盘初始化示例</a>。</div>
+    <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert">
+        <MessageTemplate>暂无服务。点击「新建服务」添加上游地址，然后配置可用模型。</MessageTemplate>
+    </AntDesign.Alert>
 }
 else
 {
     <div class="svc-toolbar">
         <span class="svc-search">
             <Icon Name="magnifying-glass" Size="14" />
-            <input aria-label="搜索服务" placeholder="搜索名称 / 类型 / 地址…" @bind="search" @bind:event="oninput" />
+            <AntDesign.Input aria-label="搜索服务" Placeholder="搜索名称 / 类型 / 地址…" @bind-Value="search" BindOnInput="true" AllowClear="true" />
         </span>
         <span class="flex-fill"></span>
         <span class="svc-stats">@services.Count 个服务 · @services.Count(s => s.Enabled) 个启用 · @services.Sum(s => s.Models?.Count ?? 0) 个模型</span>
     </div>
 
-    <div class="eg-gtable svc-table">
-        <div class="eg-gthead">
-            <span>ID</span><span>名称</span><span>类型</span><span>上游地址</span><span>状态</span><span class="text-end">模型数</span><span class="text-end">操作</span>
-        </div>
-        @foreach (var s in FilteredServices)
-        {
-            <div class="eg-grow">
+    <AntDesign.Table DataSource="@(FilteredServices)" Size="AntDesign.TableSize.Small" PageSize="15" ScrollX="max-content">
+        <ChildContent Context="s">
+            <AntDesign.ActionColumn Title="ID">
                 <span class="eg-mono-dim">@s.Id</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="名称">
                 <span class="svc-namecell">
                     <span class="svc-name" title="@s.Name">@s.Name</span>
-                    <span class="eg-pill eg-pill-outline svc-prio">P@(s.Priority) · w@(s.Weight)</span>
+                    <AntDesign.Tag Class="svc-prio">P@(s.Priority) · w@(s.Weight)</AntDesign.Tag>
                 </span>
-                <span><span class="eg-pill eg-pill-outline">@s.ProviderType</span></span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="类型">
+                <span><AntDesign.Tag>@s.ProviderType</AntDesign.Tag></span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="上游地址">
                 <span class="eg-mono-dim svc-url" title="@s.ServerUrl">@s.ServerUrl</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="状态">
                 <span>
-                    <button type="button" class="eg-switch @(s.Enabled ? "on" : "")" title="@(s.Enabled ? "点击停用" : "点击启用")" aria-label="@(s.Enabled ? $"停用服务 {s.Name}" : $"启用服务 {s.Name}")" aria-pressed="@s.Enabled"
-                            @onclick="() => ToggleService(s)"><span class="eg-switch-knob"></span></button>
+                    <AntDesign.Switch Checked="@s.Enabled" CheckedChanged="_ => ToggleService(s)" aria-label="@(s.Enabled ? $"停用服务 {s.Name}" : $"启用服务 {s.Name}")" />
                 </span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="模型数" Align="AntDesign.ColumnAlign.Right">
                 <span class="text-end eg-num">@(s.Models?.Count ?? 0)</span>
+            </AntDesign.ActionColumn>
+            <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
                 <span class="svc-actions" aria-label="@($"服务 {s.Name} 操作")">
-                    <button class="btn btn-sm btn-outline-secondary" disabled="@IsBusy(s.Id, "test")" @onclick="() => TestService(s.Id)">
-                        @if (IsBusy(s.Id, "test")) { <span class="spinner-border spinner-border-sm"></span> } else { <text>测试</text> }
-                    </button>
-                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => EditModels(s)">模型</button>
-                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => OpenEdit(s)">编辑</button>
-                    <button class="btn btn-sm btn-outline-secondary" disabled="@IsBusy(s.Id, "clone")" @onclick="() => CloneService(s)">
-                        @if (IsBusy(s.Id, "clone")) { <span class="spinner-border spinner-border-sm"></span> } else { <text>克隆</text> }
-                    </button>
-                    <button class="btn btn-sm btn-outline-danger" disabled="@IsBusy(s.Id, "del")" @onclick="() => DeleteService(s.Id)">删除</button>
+                    <AntDesign.Button Disabled="@IsBusy(s.Id, "test")" OnClick="() => TestService(s.Id)" Size="AntDesign.ButtonSize.Small">
+                        @if (IsBusy(s.Id, "test")) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> } else { <text>测试</text> }
+                    </AntDesign.Button>
+                    <AntDesign.Button OnClick="() => EditModels(s)" Size="AntDesign.ButtonSize.Small">模型</AntDesign.Button>
+                    <AntDesign.Button OnClick="() => OpenEdit(s)" Size="AntDesign.ButtonSize.Small">编辑</AntDesign.Button>
+                    <AntDesign.Button Disabled="@IsBusy(s.Id, "clone")" OnClick="() => CloneService(s)" Size="AntDesign.ButtonSize.Small">
+                        @if (IsBusy(s.Id, "clone")) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> } else { <text>克隆</text> }
+                    </AntDesign.Button>
+                    <AntDesign.Button Disabled="@IsBusy(s.Id, "del")" OnClick="() => DeleteService(s.Id)" Danger="true" Size="AntDesign.ButtonSize.Small">删除</AntDesign.Button>
                 </span>
-            </div>
-        }
-    </div>
+            </AntDesign.ActionColumn>
+        </ChildContent>
+        <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+    </AntDesign.Table>
     <p class="svc-footnote">「发现模型」在模型管理弹窗内。停用的服务不参与调度，权重 0 视为 1。</p>
 }
 
 @* 服务编辑抽屉：640px 右侧滑出，分区 tab + 底部操作条 *@
 @if (showEditor)
 {
-    <div class="eg-drawer-backdrop" @onclick="CloseEditor">
-        <div class="eg-drawer" role="dialog" aria-modal="true" aria-labelledby="service-editor-title" @onclick:stopPropagation="true">
-            <div class="eg-drawer-head">
-                <div>
-                    <div id="service-editor-title" class="eg-drawer-title">@(editing.Id == 0 ? "新建服务" : $"编辑服务 #{editing.Id}")</div>
-                    @if (editing.Id != 0)
-                    {
-                        <div class="eg-drawer-sub">@editing.ProviderType · @editing.ServerUrl</div>
-                    }
-                </div>
-                <button type="button" class="eg-btn-icon eg-drawer-close" aria-label="关闭服务编辑器" title="关闭" @onclick="CloseEditor"><Icon Name="x" Size="13" /></button>
-            </div>
-            <div class="eg-drawer-tabs">
+    <AntDesign.Drawer Visible="true" Title="@(editing.Id == 0 ? "新建服务" : $"编辑服务 #{editing.Id}")"
+                      Width="min(700px, 100vw)" MaskClosable="false" Keyboard="true" OnClose="CloseEditor">
+            @if (editing.Id != 0)
+            {
+                <div class="eg-drawer-sub">@editing.ProviderType · @editing.ServerUrl</div>
+            }
+            <AntDesign.Tabs @bind-ActiveKey="editorTab" Class="console-tabs" Animated="false">
                 @foreach (var tab in new[] { "基础", "限额 / 限流", "模型重定向", "模型映射", "联网搜索" })
                 {
-                    <button type="button" class="eg-tab @(editorTab == tab ? "on" : "")" role="tab" aria-selected="@(editorTab == tab)" @onclick="() => editorTab = tab">@tab</button>
+                    <AntDesign.TabPane Key="@tab" Tab="@tab" />
                 }
-            </div>
-            <div class="eg-drawer-body">
+            </AntDesign.Tabs>
+            <div class="console-drawer-content">
                 @if (editorTab == "基础")
                 {
                     <div class="eg-form-grid cols-2">
                         <label class="eg-field">
                             <span class="eg-label">名称</span>
-                            <input class="form-control @(fieldErrors.ContainsKey("name") ? "is-invalid" : "")" @bind="editing.Name" />
+                            <AntDesign.Input Class="@(fieldErrors.ContainsKey("name") ? "is-invalid" : "")" @bind-Value="editing.Name" />
                             @if (fieldErrors.TryGetValue("name", out var nameErr))
                             { <div class="invalid-feedback d-block">@nameErr</div> }
                         </label>
                         <label class="eg-field">
                             <span class="eg-label">Provider 类型</span>
-                            <select class="form-select" @bind="editing.ProviderType">
-                                @foreach (var t in providerTypes ?? new())
-                                { <option value="@t">@t</option> }
-                            </select>
+                            <AntDesign.Select TItemValue="string" TItem="string" @bind-Value="editing.ProviderType">
+                                <SelectOptions>
+                                    @foreach (var t in providerTypes ?? new())
+                                    { <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@t" Label="@t" /> }
+                                </SelectOptions>
+                            </AntDesign.Select>
                         </label>
                     </div>
                     <label class="eg-field">
@@ -120,17 +126,21 @@ else
                         <AntDesign.InputPassword Class="font-monospace" Placeholder="sk-..." @bind-Value="editingApiKey" />
                         <span class="eg-hint">保持不动即不修改；输入新值则覆盖。</span>
                     </label>
+                    <label class="eg-field" for="svc-CostMultiplier_input">
+                        <span class="eg-label">采购成本倍率 <HelpIcon Text="按售价换算上游成本时使用此倍率。例如 0.8 表示八折。单独设置的模型进价优先。" /></span>
+                        <AntDesign.InputNumber Id="svc-CostMultiplier" Min="0" Step="@(0.01m)" @bind-Value="editing.CostMultiplier" />
+                    </label>
                     <div class="eg-form-grid cols-3">
-                        <label class="eg-field">
+                        <label class="eg-field" for="svc-Weight_input">
                             <span class="eg-label">权重 <HelpIcon Text="数值越大分到的流量越多（仅在相同优先级内）。打分公式：延迟÷权重+惩罚。0 视为 1；如需停用请关「启用」开关，不要填 0。" /></span>
-                            <InputNumber class="form-control" @bind-Value="editing.Weight" />
+                            <AntDesign.InputNumber Id="svc-Weight" @bind-Value="editing.Weight" />
                         </label>
-                        <label class="eg-field">
+                        <label class="eg-field" for="svc-Priority_input">
                             <span class="eg-label">优先级 <HelpIcon Text="数值越小越优先尝试。0=主用；数值越大=越靠后的备用，仅当所有更小数值的渠道都失败或熔断后才会启用。" /></span>
-                            <InputNumber class="form-control" @bind-Value="editing.Priority" />
+                            <AntDesign.InputNumber Id="svc-Priority" @bind-Value="editing.Priority" />
                         </label>
                         <div class="eg-field eg-field-switch">
-                            <button type="button" class="eg-switch @(editing.Enabled ? "on" : "")" @onclick="() => editing.Enabled = !editing.Enabled"><span class="eg-switch-knob"></span></button>
+                            <AntDesign.Switch @bind-Checked="editing.Enabled" aria-label="启用服务" />
                             <span>启用</span>
                         </div>
                     </div>
@@ -141,21 +151,21 @@ else
                         <span>留空表示不限制。仅在「设置 → 启用速率限制」开启时令牌桶生效。</span>
                     </div>
                     <div class="eg-form-grid cols-2">
-                        <label class="eg-field">
+                        <label class="eg-field" for="svc-limitQps_input">
                             <span class="eg-label">QPS <HelpIcon Text="每秒令牌桶上限，0/留空=不限。仅在「设置→启用速率限制」开启时生效。" /></span>
-                            <InputNumber class="form-control" @bind-Value="limitQps" />
+                            <AntDesign.InputNumber Id="svc-limitQps" @bind-Value="limitQps" />
                         </label>
-                        <label class="eg-field">
+                        <label class="eg-field" for="svc-limitQpm_input">
                             <span class="eg-label">QPM <HelpIcon Text="每分钟令牌桶上限，0/留空=不限。仅在「设置→启用速率限制」开启时生效。" /></span>
-                            <InputNumber class="form-control" @bind-Value="limitQpm" />
+                            <AntDesign.InputNumber Id="svc-limitQpm" @bind-Value="limitQpm" />
                         </label>
-                        <label class="eg-field">
+                        <label class="eg-field" for="svc-limitConcurrency_input">
                             <span class="eg-label">并发 <HelpIcon Text="最大同时进行中的请求数，0/留空=不限。达到上限的渠道会被跳过（不排队等待）。" /></span>
-                            <InputNumber class="form-control" @bind-Value="limitConcurrency" />
+                            <AntDesign.InputNumber Id="svc-limitConcurrency" @bind-Value="limitConcurrency" />
                         </label>
-                        <label class="eg-field">
+                        <label class="eg-field" for="svc-limitTimeoutSeconds_input">
                             <span class="eg-label">超时秒 <HelpIcon Text="上游单请求超时（秒），0/留空=用全局默认（设置里，默认 120）。非流式约束整次调用；流式只约束首个 token 的等待时间。" /></span>
-                            <InputNumber class="form-control" @bind-Value="limitTimeoutSeconds" />
+                            <AntDesign.InputNumber Id="svc-limitTimeoutSeconds" @bind-Value="limitTimeoutSeconds" />
                         </label>
                     </div>
                 }
@@ -163,7 +173,7 @@ else
                 {
                     <div class="eg-section-head">
                         <span>请求模型名命中「来源模型」时改写为「目标模型」发送给上游。<HelpIcon Text="改写发给上游的模型名：请求命中「来源模型」时替换为「目标模型」再发给上游。" /></span>
-                        <button class="btn btn-sm btn-outline-secondary" @onclick="AddRedirect"><Icon Name="plus" Size="12" /> 添加</button>
+                        <AntDesign.Button OnClick="AddRedirect" Size="AntDesign.ButtonSize.Small"><Icon Name="plus" Size="12" /> 添加</AntDesign.Button>
                     </div>
                     @if (redirects.Count == 0)
                     {
@@ -175,10 +185,10 @@ else
                             @foreach (var r in redirects)
                             {
                                 <div class="eg-maprow">
-                                    <input class="form-control form-control-sm font-monospace" placeholder="来源模型" @bind="r.Key" />
+                                    <AntDesign.Input Class="font-monospace" Placeholder="来源模型" @bind-Value="r.Key" />
                                     <span class="eg-maprow-arrow">→</span>
-                                    <input class="form-control form-control-sm font-monospace" placeholder="目标模型" @bind="r.Value" />
-                                    <button type="button" class="eg-btn-icon eg-btn-danger" title="移除" @onclick="() => RemoveRedirect(r)"><Icon Name="minus" Size="12" /></button>
+                                    <AntDesign.Input Class="font-monospace" Placeholder="目标模型" @bind-Value="r.Value" />
+                                    <AntDesign.Button OnClick="() => RemoveRedirect(r)" AriaLabel="移除" Type="AntDesign.ButtonType.Text" Danger="true" Size="AntDesign.ButtonSize.Small"><Icon Name="minus" Size="12" /></AntDesign.Button>
                                 </div>
                             }
                         </div>
@@ -188,7 +198,7 @@ else
                 {
                     <div class="eg-section-head">
                         <span>将客户端请求的模型名映射到本服务实际模型名（外部名 → 内部名）。<HelpIcon Text="把客户端请求的模型名映射到本服务实际模型名（外部名 → 内部名）。" /></span>
-                        <button class="btn btn-sm btn-outline-secondary" @onclick="AddModelMap"><Icon Name="plus" Size="12" /> 添加</button>
+                        <AntDesign.Button OnClick="AddModelMap" Size="AntDesign.ButtonSize.Small"><Icon Name="plus" Size="12" /> 添加</AntDesign.Button>
                     </div>
                     @if (modelMap.Count == 0)
                     {
@@ -200,10 +210,10 @@ else
                             @foreach (var m in modelMap)
                             {
                                 <div class="eg-maprow">
-                                    <input class="form-control form-control-sm font-monospace" placeholder="外部名称" @bind="m.Key" />
+                                    <AntDesign.Input Class="font-monospace" Placeholder="外部名称" @bind-Value="m.Key" />
                                     <span class="eg-maprow-arrow">→</span>
-                                    <input class="form-control form-control-sm font-monospace" placeholder="内部模型名" @bind="m.Value" />
-                                    <button type="button" class="eg-btn-icon eg-btn-danger" title="移除" @onclick="() => RemoveModelMap(m)"><Icon Name="minus" Size="12" /></button>
+                                    <AntDesign.Input Class="font-monospace" Placeholder="内部模型名" @bind-Value="m.Value" />
+                                    <AntDesign.Button OnClick="() => RemoveModelMap(m)" AriaLabel="移除" Type="AntDesign.ButtonType.Text" Danger="true" Size="AntDesign.ButtonSize.Small"><Icon Name="minus" Size="12" /></AntDesign.Button>
                                 </div>
                             }
                         </div>
@@ -216,27 +226,29 @@ else
                     </div>
                     <div class="eg-form-grid cols-2">
                         <div class="eg-field eg-field-switch">
-                            <button type="button" class="eg-switch @(wsEnabled ? "on" : "")" @onclick="() => wsEnabled = !wsEnabled"><span class="eg-switch-knob"></span></button>
+                            <AntDesign.Switch @bind-Checked="wsEnabled" aria-label="启用联网搜索" />
                             <span>启用</span>
                         </div>
                         <div class="eg-field eg-field-switch" title="对每个请求自动搜索，客户端无需声明 web_search 工具">
-                            <button type="button" class="eg-switch @(wsAlwaysSearch ? "on" : "")" @onclick="() => wsAlwaysSearch = !wsAlwaysSearch"><span class="eg-switch-knob"></span></button>
+                            <AntDesign.Switch @bind-Checked="wsAlwaysSearch" aria-label="始终搜索" />
                             <span>始终联网</span>
                         </div>
                         <label class="eg-field">
                             <span class="eg-label">模式</span>
-                            <select class="form-select" @bind="wsMode">
-                                <option value="inject">上下文注入（兼容所有上游）</option>
-                                <option value="simulate">工具调用模拟（需 function calling）</option>
-                            </select>
+                            <AntDesign.Select TItemValue="string" TItem="string" @bind-Value="wsMode">
+                                <SelectOptions>
+                                    <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("inject")" Label="上下文注入（兼容所有上游）" />
+                                    <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("simulate")" Label="工具调用模拟（需 function calling）" />
+                                </SelectOptions>
+                            </AntDesign.Select>
                         </label>
-                        <label class="eg-field">
+                        <label class="eg-field" for="svc-wsMaxResults_input">
                             <span class="eg-label">最大结果数</span>
-                            <InputNumber class="form-control" @bind-Value="wsMaxResults" />
+                            <AntDesign.InputNumber Id="svc-wsMaxResults" @bind-Value="wsMaxResults" />
                         </label>
                         <label class="eg-field" style="grid-column: 1 / -1">
                             <span class="eg-label">Tavily API Key</span>
-                            <input class="form-control font-monospace" type="password" placeholder="留空=使用全局 key" @bind="wsApiKey" />
+                            <AntDesign.InputPassword Class="font-monospace" Placeholder="留空=使用全局 key" @bind-Value="wsApiKey" />
                             <span class="eg-hint">客户端可声明 <code>{type:"web_search"}</code> 工具触发搜索。</span>
                         </label>
                     </div>
@@ -245,109 +257,148 @@ else
             <div class="eg-drawer-foot">
                 <span class="eg-hint">保存后立即参与调度</span>
                 <span class="eg-drawer-foot-btns">
-                    <button class="btn btn-secondary" @onclick="CloseEditor">取消</button>
-                    <button class="btn btn-primary" @onclick="SaveService" disabled="@saving">
-                        @if (saving) { <span class="spinner-border spinner-border-sm"></span> <text> 保存中…</text> } else { <text>保存</text> }
-                    </button>
+                    <AntDesign.Button OnClick="CloseEditor">取消</AntDesign.Button>
+                    <AntDesign.Button OnClick="SaveService" Disabled="@saving" Type="AntDesign.ButtonType.Primary">
+                        @if (saving) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> <text> 保存中…</text> } else { <text>保存</text> }
+                    </AntDesign.Button>
                 </span>
             </div>
-        </div>
-    </div>
+    </AntDesign.Drawer>
 }
 
 <!-- 模型管理 Modal -->
 @if (showModels)
 {
-    <div class="modal d-block eg-modal-backdrop" tabindex="-1">
-        <div class="modal-dialog modal-xl modal-dialog-scrollable">
-            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="models-dialog-title">
-                <div class="modal-header">
-                    <h5 id="models-dialog-title" class="modal-title">模型管理 — @modelsService?.Name <small class="text-muted fs-6">(@(models?.Count ?? 0) 个)</small></h5>
-                    <span class="d-flex align-items-center gap-2">
-                        @if (modelsService is not null)
-                        {
-                            <button class="btn btn-sm btn-outline-primary" disabled="@IsBusy(modelsService.Id, "discover")"
-                                    title="从上游 /models 拉取模型列表并导入" @onclick="() => DiscoverModels(modelsService.Id)">
-                                @if (IsBusy(modelsService.Id, "discover")) { <span class="spinner-border spinner-border-sm"></span> <text> 发现中…</text> } else { <text>发现模型</text> }
-                            </button>
-                        }
-                        <button type="button" class="btn-close" aria-label="关闭模型管理" title="关闭" @onclick="CloseModels"></button>
-                    </span>
+    <AntDesign.Modal Visible="true" Width="@(1120d)" MaskClosable="false" Keyboard="true"
+                     Footer="@null" OnCancel="CloseModels" MaxBodyHeight="calc(100dvh - 170px)">
+        <TitleTemplate>模型管理 — @modelsService?.Name <small class="text-muted fs-6">(@(models?.Count ?? 0) 个)</small></TitleTemplate>
+        <ChildContent>
+                @if (modelsService is not null)
+                {
+                    <AntDesign.Button Disabled="@IsBusy(modelsService.Id, "discover")" OnClick="() => DiscoverModels(modelsService.Id)" AriaLabel="从上游 /models 拉取模型列表并导入" Size="AntDesign.ButtonSize.Small">
+                        @if (IsBusy(modelsService.Id, "discover")) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> <text> 发现中…</text> } else { <text>发现模型</text> }
+                    </AntDesign.Button>
+                }
+
+            <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small">
+                <MessageTemplate><strong>模型映射</strong>：ModelName 是客户端看到的名称；UpstreamModel 是发给上游的真实名（留空=同 ModelName）；Aliases 是额外匹配名（逗号分隔）。
+                点击表格中的行可直接编辑该模型。</MessageTemplate>
+            </AntDesign.Alert>
+            @if (modelError is not null)
+            {
+                <AntDesign.Alert Type="AntDesign.AlertType.Error" ShowIcon="true" Class="console-alert py-2 small">
+                    <MessageTemplate>@modelError</MessageTemplate>
+                </AntDesign.Alert>
+            }
+            <div class="row g-2 mb-3">
+                <div class="col-md-3">
+                    <AntDesign.Input Placeholder="模型名称 (客户端)" @bind-Value="newModelName" />
                 </div>
-                <div class="modal-body">
-                    <div class="alert alert-info py-2 small">
-                        <strong>模型映射</strong>：ModelName 是客户端看到的名称；UpstreamModel 是发给上游的真实名（留空=同 ModelName）；Aliases 是额外匹配名（逗号分隔）。
-                        点击表格中的行可直接编辑该模型。
+                <div class="col-md-3">
+                    <AntDesign.Input Placeholder="上游真实名 (留空=同名)" @bind-Value="newModelUpstream" />
+                </div>
+                <div class="col-md-3">
+                    <AntDesign.Input Placeholder="别名 (逗号分隔)" @bind-Value="newModelAliases" />
+                </div>
+                <div class="col-md-1">
+                    <div class="form-check">
+                        <label class="form-check-label console-switch-label">
+                            <AntDesign.Switch @bind-Checked="newModelVision" />
+                            <span>视觉</span>
+                        </label>
                     </div>
-                    @if (modelError is not null)
-                    {
-                        <div class="alert alert-danger py-2 small">@modelError</div>
-                    }
-                    <div class="row g-2 mb-3">
-                        <div class="col-md-3">
-                            <input class="form-control" placeholder="模型名称 (客户端)" @bind="newModelName" />
-                        </div>
-                        <div class="col-md-3">
-                            <input class="form-control" placeholder="上游真实名 (留空=同名)" @bind="newModelUpstream" />
-                        </div>
-                        <div class="col-md-3">
-                            <input class="form-control" placeholder="别名 (逗号分隔)" @bind="newModelAliases" />
-                        </div>
-                        <div class="col-md-1">
-                            <div class="form-check">
-                                <InputCheckbox id="vis" @bind-Value="newModelVision" />
-                                <label class="form-check-label" for="vis">视觉</label>
-                            </div>
-                        </div>
-                        <div class="col-md-1">
-                            <div class="form-check">
-                                <InputCheckbox id="tool" @bind-Value="newModelTools" />
-                                <label class="form-check-label" for="tool">工具</label>
-                            </div>
-                        </div>
-                        <div class="col-md-1">
-                            <button type="button" class="btn btn-outline-primary w-100" @onclick="AddModel">添加模型</button>
-                        </div>
+                </div>
+                <div class="col-md-1">
+                    <div class="form-check">
+                        <label class="form-check-label console-switch-label">
+                            <AntDesign.Switch @bind-Checked="newModelTools" />
+                            <span>工具</span>
+                        </label>
                     </div>
-                    <table class="table table-sm table-hover align-middle">
-                        <thead><tr><th>客户端名</th><th>上游名</th><th>别名</th><th>视觉</th><th>工具</th><th>启用</th><th style="width:130px"></th></tr></thead>
-                        <tbody>
-                            @foreach (var m in models ?? new())
-                            {
-                                @if (editingModelId == m.Id)
-                                {
-                                    <tr class="table-active">
-                                        <td><input class="form-control form-control-sm" @bind="editingModel.ModelName" /></td>
-                                        <td><input class="form-control form-control-sm" placeholder="(同名)" @bind="editingModel.UpstreamModel" /></td>
-                                        <td><input class="form-control form-control-sm" placeholder="别名 (逗号分隔)" @bind="editingModel.Aliases" /></td>
-                                        <td><input type="checkbox" class="form-check-input" @bind="editingModel.SupportsVision" /></td>
-                                        <td><input type="checkbox" class="form-check-input" @bind="editingModel.SupportsTools" /></td>
-                                        <td><input type="checkbox" class="form-check-input" @bind="editingModel.Enabled" /></td>
-                                        <td class="text-nowrap">
-                                            <button class="btn btn-sm btn-primary me-1" @onclick="SaveModelEdit">保存</button>
-                                            <button class="btn btn-sm btn-outline-secondary" @onclick="CancelModelEdit">取消</button>
-                                        </td>
-                                    </tr>
-                                }
-                                else
-                                {
-                                    <tr style="cursor:pointer" title="点击编辑" @onclick="() => StartModelEdit(m)">
-                                        <td>@m.ModelName</td>
-                                        <td><small class="text-muted">@(string.IsNullOrEmpty(m.UpstreamModel) ? "(同名)" : m.UpstreamModel)</small></td>
-                                        <td><small class="text-muted">@m.Aliases</small></td>
-                                        <td>@if (m.SupportsVision) { <span class="badge bg-success">✓</span> }</td>
-                                        <td>@if (m.SupportsTools) { <span class="badge bg-success">✓</span> }</td>
-                                        <td>@if (m.Enabled) { <span class="badge bg-success">✓</span> } else { <span class="badge bg-secondary">停用</span> }</td>
-                                        <td><button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteModel(m.Id)" @onclick:stopPropagation="true">删除</button></td>
-                                    </tr>
-                                }
-                            }
-                        </tbody>
-                    </table>
+                </div>
+                <div class="col-md-1">
+                    <AntDesign.Button OnClick="AddModel" Class="w-100">添加模型</AntDesign.Button>
                 </div>
             </div>
-        </div>
-    </div>
+            <AntDesign.Table DataSource="@(models ?? new List<ModelEntity>())" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                <ChildContent Context="m">
+                    <AntDesign.ActionColumn Title="客户端名">
+                        @if (editingModelId == m.Id)
+                        {
+                            <AntDesign.Input @bind-Value="editingModel.ModelName" />
+                        }
+                        else
+                        {
+                            @m.ModelName
+                        }
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="上游名">
+                        @if (editingModelId == m.Id)
+                        {
+                            <AntDesign.Input Placeholder="(同名)" @bind-Value="editingModel.UpstreamModel" />
+                        }
+                        else
+                        {
+                            <small class="text-muted">@(string.IsNullOrEmpty(m.UpstreamModel) ? "(同名)" : m.UpstreamModel)</small>
+                        }
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="别名">
+                        @if (editingModelId == m.Id)
+                        {
+                            <AntDesign.Input Placeholder="别名 (逗号分隔)" @bind-Value="editingModel.Aliases" />
+                        }
+                        else
+                        {
+                            <small class="text-muted">@m.Aliases</small>
+                        }
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="视觉">
+                        @if (editingModelId == m.Id)
+                        {
+                            <AntDesign.Switch @bind-Checked="editingModel.SupportsVision" />
+                        }
+                        else
+                        {
+                            @if (m.SupportsVision) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> }
+                        }
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="工具">
+                        @if (editingModelId == m.Id)
+                        {
+                            <AntDesign.Switch @bind-Checked="editingModel.SupportsTools" />
+                        }
+                        else
+                        {
+                            @if (m.SupportsTools) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> }
+                        }
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="启用">
+                        @if (editingModelId == m.Id)
+                        {
+                            <AntDesign.Switch @bind-Checked="editingModel.Enabled" />
+                        }
+                        else
+                        {
+                            @if (m.Enabled) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> } else { <AntDesign.Tag Color="@("default")">停用</AntDesign.Tag> }
+                        }
+                    </AntDesign.ActionColumn>
+                    <AntDesign.ActionColumn Title="操作" Fixed="AntDesign.ColumnFixPlacement.Right">
+                        @if (editingModelId == m.Id)
+                        {
+                            <AntDesign.Button OnClick="SaveModelEdit" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="me-1">保存</AntDesign.Button>
+                            <AntDesign.Button OnClick="CancelModelEdit" Size="AntDesign.ButtonSize.Small">取消</AntDesign.Button>
+                        }
+                        else
+                        {
+                            <AntDesign.Button Size="AntDesign.ButtonSize.Small" OnClick="() => StartModelEdit(m)">编辑</AntDesign.Button>
+                            <AntDesign.Button OnClick="() => DeleteModel(m.Id)" OnClickStopPropagation="true" Danger="true" Size="AntDesign.ButtonSize.Small">删除</AntDesign.Button>
+                        }
+                    </AntDesign.ActionColumn>
+                </ChildContent>
+                <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+            </AntDesign.Table>
+        </ChildContent>
+    </AntDesign.Modal>
 }
 
 @code {
@@ -435,7 +486,7 @@ else
         {
             Id = s.Id, Name = s.Name, ProviderType = s.ProviderType,
             ServerUrl = s.ServerUrl, Enabled = s.Enabled, Weight = s.Weight,
-            Priority = s.Priority, CredentialsJson = s.CredentialsJson,
+            Priority = s.Priority, CostMultiplier = s.CostMultiplier, CredentialsJson = s.CredentialsJson,
         };
         // Extract api_key from existing credentials JSON for editing. The value
         // arrives MASKED from the server (sk-1****abcd); leaving it untouched
@@ -647,6 +698,9 @@ else
     private async Task EditModels(ServiceEntity s)
     {
         modelsService = s;
+        models = null;
+        newModelName = newModelUpstream = newModelAliases = "";
+        newModelVision = newModelTools = false;
         showModels = true;
         modelError = null;
         try { models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{s.Id}/models"); }
@@ -664,13 +718,7 @@ else
         editingModelId = m.Id;
         modelError = null;
         // Edit a copy so 取消 leaves the row untouched.
-        editingModel = new ModelEntity
-        {
-            Id = m.Id, ServiceId = m.ServiceId,
-            ModelName = m.ModelName, UpstreamModel = m.UpstreamModel, Aliases = m.Aliases,
-            Enabled = m.Enabled, SupportsVision = m.SupportsVision, SupportsTools = m.SupportsTools,
-            SupportsReasoning = m.SupportsReasoning, SupportsEmbeddings = m.SupportsEmbeddings,
-        };
+        editingModel = m.CopyForEdit();
     }
 
     private void CancelModelEdit() { editingModelId = 0; modelError = null; }
@@ -691,13 +739,15 @@ else
         editingModelId = 0;
         modelError = null;
         Toasts.Ok("模型已保存");
+        await LoadAsync();
         if (modelsService is not null)
             models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{modelsService.Id}/models");
     }
 
     private async Task AddModel()
     {
-        if (modelsService is null || string.IsNullOrWhiteSpace(newModelName)) return;
+        if (modelsService is null) return;
+        if (string.IsNullOrWhiteSpace(newModelName)) { modelError = "请输入模型名称"; return; }
         var m = new ModelEntity
         {
             ModelName = newModelName.Trim(),
@@ -707,14 +757,20 @@ else
             SupportsVision = newModelVision,
             SupportsTools = newModelTools,
         };
-        await Http.PostAsJsonAsync($"/admin/services/{modelsService.Id}/models", m);
+        using var result = await Http.PostAsJsonAsync($"/admin/services/{modelsService.Id}/models", m);
+        if (!result.IsSuccessStatusCode) { modelError = "添加失败，请检查模型名和服务状态。"; return; }
+        modelError = null;
+        await LoadAsync();
         newModelName = ""; newModelUpstream = ""; newModelAliases = ""; newModelVision = false; newModelTools = false;
         models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{modelsService.Id}/models");
     }
 
     private async Task DeleteModel(int id)
     {
-        await Http.DeleteAsync($"/admin/models/{id}");
+        if (confirm is null || !await confirm.ShowAsync("确定从此服务删除模型？", "删除模型", "删除")) return;
+        using var result = await Http.DeleteAsync($"/admin/models/{id}");
+        if (!result.IsSuccessStatusCode) { modelError = "删除模型失败，请刷新后重试。"; return; }
+        await LoadAsync();
         if (modelsService is not null)
             models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{modelsService.Id}/models");
     }

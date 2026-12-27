@@ -60,6 +60,6 @@ public class ProviderRegistry : IProviderRegistry
             $"Registered: {string.Join(", ", _factories.Keys)}");
     }
 
-    public IReadOnlyCollection<string> RegisteredTypes =>
-        new[] { "openai", "claude" };
+    public IReadOnlyCollection<string> RegisteredTypes { get; } =
+        Array.AsReadOnly(new[] { "openai", "claude" });
 }

@@ -24,107 +24,64 @@
     </a>
 </div>
 
-<input id="nav-menu-toggle" type="checkbox" class="navbar-toggler" aria-label="打开导航菜单" />
-<label for="nav-menu-toggle" class="navbar-toggle-button"><span></span><span></span><span></span></label>
-
-<div class="nav-scrollable" onclick="if (event.target.closest('a')) document.getElementById('nav-menu-toggle').checked = false">
-    <nav class="flex-column" aria-label="应用导航">
-        <div class="nav-section">总览</div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="menu-icon"><Icon Name="gauge" Size="16" /></span><span class="nav-label">仪表盘</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-section">配置</div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="services">
-                <span class="menu-icon"><Icon Name="hard-drives" Size="16" /></span><span class="nav-label">服务管理</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="pricing">
-                <span class="menu-icon"><Icon Name="coins" Size="16" /></span><span class="nav-label">模型定价</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="groups">
-                <span class="menu-icon"><Icon Name="stack" Size="16" /></span><span class="nav-label">分组与订阅</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="apikeys">
-                <span class="menu-icon"><Icon Name="key" Size="16" /></span><span class="nav-label">API Key</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="users">
-                <span class="menu-icon"><Icon Name="users" Size="16" /></span><span class="nav-label">用户与计费</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-section">观测</div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="playground">
-                <span class="menu-icon"><Icon Name="play-circle" Size="16" /></span><span class="nav-label">接口测试</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="usage">
-                <span class="menu-icon"><Icon Name="chart-bar" Size="16" /></span><span class="nav-label">用量统计</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="logs">
-                <span class="menu-icon"><Icon Name="list-magnifying-glass" Size="16" /></span><span class="nav-label">调用日志</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="dispatch-trace">
-                <span class="menu-icon"><Icon Name="git-fork" Size="16" /></span><span class="nav-label">路由追踪</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="realtime">
-                <span class="menu-icon"><Icon Name="broadcast" Size="16" /></span><span class="nav-label">实时订阅</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="profit">
-                <span class="menu-icon"><Icon Name="trending-up" Size="16" /></span><span class="nav-label">利润统计</span>
-            </NavLink>
-        </div>
-
-        <div class="nav-section">系统</div>
-
-        <div class="nav-item">
-            <NavLink class="nav-link" href="settings">
-                <span class="menu-icon"><Icon Name="sliders-horizontal" Size="16" /></span><span class="nav-label">设置</span>
-            </NavLink>
-        </div>
-    </nav>
+<div class="mobile-trigger">
+    <AntDesign.Button Icon="@(menuOpen ? "close" : "menu")" AriaLabel="@(menuOpen ? "关闭导航菜单" : "打开导航菜单")"
+                      OnClick="() => menuOpen = !menuOpen" />
 </div>
+
+<nav id="app-menu" class="nav-scrollable @(menuOpen ? "open" : "")" aria-label="应用导航">
+    <AntDesign.Menu Mode="AntDesign.MenuMode.Inline" Selectable="false" InlineIndent="0">
+        @foreach (var group in Links.GroupBy(item => item.Section))
+        {
+            <AntDesign.MenuItemGroup Title="@group.Key" Key="@group.Key">
+                @foreach (var item in group)
+                {
+                    <AntDesign.MenuItem Key="@("/" + item.Path)">
+                        <div class="nav-item">
+                            <NavLink class="nav-link" href="@item.Path" Match="NavLinkMatch.All" title="@item.Name"
+                                     aria-label="@item.Name" @onclick="() => menuOpen = false">
+                                <span class="menu-icon"><Icon Name="@item.Icon" Size="16" /></span>
+                                <span class="nav-label">@item.Name</span>
+                            </NavLink>
+                        </div>
+                    </AntDesign.MenuItem>
+                }
+            </AntDesign.MenuItemGroup>
+        }
+    </AntDesign.Menu>
+</nav>
 
 <div class="nav-footer">
     <span class="nav-version">v@(AppInfo.Version)</span>
-    <button type="button" class="rail-toggle" title="切换导航栏" aria-label="切换导航栏展开状态" onclick="egToggleRail()">
+    <AntDesign.Button Class="rail-toggle" AriaLabel="切换导航栏展开状态" OnClick="ToggleRail">
         <Icon Name="sidebar-simple" Size="13" />
-    </button>
+    </AntDesign.Button>
 </div>
 
 @code {
+    private bool menuOpen;
+    private static readonly (string Section, string Path, string Icon, string Name)[] Links =
+    [
+        ("总览", "", "gauge", "仪表盘"),
+        ("配置", "services", "hard-drives", "服务管理"),
+        ("配置", "pricing", "coins", "模型定价"),
+        ("配置", "groups", "stack", "分组与订阅"),
+        ("配置", "apikeys", "key", "API Key"),
+        ("配置", "users", "users", "用户与计费"),
+        ("观测", "playground", "play-circle", "接口测试"),
+        ("观测", "usage", "chart-bar", "用量统计"),
+        ("观测", "logs", "list-magnifying-glass", "调用日志"),
+        ("观测", "dispatch-trace", "git-fork", "路由追踪"),
+        ("观测", "realtime", "broadcast", "实时订阅"),
+        ("观测", "profit", "trending-up", "利润统计"),
+        ("系统", "settings", "sliders-horizontal", "设置"),
+    ];
+
+    private async Task ToggleRail()
+    {
+        try { await JS.InvokeVoidAsync("egToggleRail"); }
+        catch (JSDisconnectedException) { /* Navigation closed the circuit. */ }
+    }
     protected override void OnInitialized() => Settings.Changed += OnSettingsChanged;
 
     private void OnSettingsChanged() => InvokeAsync(StateHasChanged);
@@ -133,10 +90,10 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Push the configured name into the browser title and the logo into
+        // Push the configured logo into
         // the favicon on first paint and after every settings save.
-        await JS.InvokeVoidAsync("egSetTitle", Settings.AppName, Settings.Subtitle);
-        await JS.InvokeVoidAsync("egSetFavicon", Settings.LogoType, Settings.LogoValue, Settings.AppName);
+        try { await JS.InvokeVoidAsync("egSetFavicon", Settings.LogoType, Settings.LogoValue, Settings.AppName); }
+        catch (JSDisconnectedException) { /* Navigation closed the circuit. */ }
     }
 
     // Derive a 1-2 char brand monogram from the configured app name.
