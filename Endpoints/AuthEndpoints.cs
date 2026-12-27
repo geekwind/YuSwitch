@@ -183,12 +183,15 @@ public static class AuthEndpoints
         catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
     }
 
-    private static async Task<IResult> Credits(UserService users, IDbContextFactory<AppDbContext> dbf, AppSettingsService settings, HttpContext ctx, CancellationToken ct)
+    private static async Task<IResult> Credits(UserService users, IDbContextFactory<AppDbContext> dbf, AppSettingsService settings, HttpContext ctx, CancellationToken ct, int limit = 100, int offset = 0)
     {
         var u = await Current(users, ctx, ct);
         if (u is null) return Results.Unauthorized();
         await using var db = await dbf.CreateDbContextAsync(ct);
-        var rows = await db.CreditLedger.AsNoTracking().Where(x => x.UserId == u.Id).OrderByDescending(x => x.Id).Take(100).ToListAsync(ct);
+        var ledger = db.CreditLedger.AsNoTracking().Where(x => x.UserId == u.Id);
+        var total = await ledger.CountAsync(ct);
+        var rows = await ledger.OrderByDescending(x => x.Id)
+            .Skip(Math.Max(0, offset)).Take(Math.Clamp(limit, 1, 100)).ToListAsync(ct);
         var fx = settings.UsdToCnyRate;
         return Results.Ok(new
         {
@@ -197,6 +200,7 @@ public static class AuthEndpoints
             balanceUsd = BillingPrecision.ToUsd(u.Balance, fx),
             totalSpentCny = BillingPrecision.ToCny(u.TotalSpent),
             usdToCnyRate = fx,
+            total,
             entries = rows.Select(x => new
             {
                 x.Id,
@@ -340,8 +344,9 @@ public static class AuthEndpoints
         await using var db = await dbf.CreateDbContextAsync(ct);
         var q = db.UsageLogs.AsNoTracking().Where(x => x.UserId == u.Id);
         var total = await q.CountAsync(ct);
-        var rawRows = await q.OrderByDescending(x => x.Timestamp).Skip(Math.Max(0, offset)).Take(limit).Select(x => new
+        var rawRows = await q.OrderByDescending(x => x.Timestamp).ThenByDescending(x => x.Id).Skip(Math.Max(0, offset)).Take(limit).Select(x => new
         {
+            x.Id,
             x.Timestamp,
             x.Model,
             x.PromptTokens,
@@ -363,6 +368,7 @@ public static class AuthEndpoints
         }).ToListAsync(ct);
         var rows = rawRows.Select(x => new
         {
+            x.Id,
             Timestamp = DateTime.SpecifyKind(x.Timestamp, DateTimeKind.Local),
             x.Model,
             x.PromptTokens,

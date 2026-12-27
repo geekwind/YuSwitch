@@ -771,6 +771,180 @@ def portal_views(b, root, name, mobile, dark):
     assert not errors, errors
 
 
+def history_checks(b, root, server):
+    """Only run against the disposable DB seeded by workflows()."""
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime
+
+    out = root / "history"
+    out.mkdir(exist_ok=True)
+    p = b.new_page(viewport=dict(width=1440, height=960), locale="zh-CN")
+    p.set_default_timeout(8000)
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.on(
+        "console",
+        lambda m: (
+            errors.append(m.text[:220])
+            if m.type == "error" and "Failed to load resource" not in m.text
+            else None
+        ),
+    )
+    db = sqlite3.connect(root / "test.db", timeout=10)
+    uid, key = db.execute(
+        "SELECT UserId,KeyValue FROM ApiKeys WHERE Name='测试密钥'"
+    ).fetchone()
+    assert db.execute("SELECT ServerUrl FROM Services WHERE Enabled=1").fetchall() == [
+        (f"http://127.0.0.1:{server.server_port}/v1",)
+    ]
+    p.goto(base + "/logs")
+    expect(p.locator(".ant-table-row").first).to_be_visible()
+    initial = db.execute("SELECT count(*) FROM UsageLogs").fetchone()[0]
+
+    def send(i):
+        req = urllib.request.Request(
+            base + "/v1/chat/completions",
+            json.dumps(
+                dict(
+                    model="qa-alias",
+                    messages=[dict(role="user", content="parallel " + str(i))],
+                )
+            ).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + key,
+            },
+        )
+        with urllib.request.urlopen(req, timeout=20) as res:
+            assert res.status == 200 and json.load(res)["choices"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(send, range(12)))
+    expect(p.locator(".ant-table-row")).to_have_count(initial + 12, timeout=12000)
+    capture(p, out, "live")
+    p.goto("about:blank")
+    # Force collisions on every display field originally used in the row key.
+    with db:
+        fields = [
+            r[1]
+            for r in db.execute("PRAGMA table_info(UsageLogs)")
+            if r[1] not in {"Id", "Timestamp", "RequestId", "IdempotencyKey"}
+        ]
+        cols = ",".join(fields)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")
+        for i in range(111):
+            ref = f"qa-{i:03}"
+            db.execute(
+                f"INSERT INTO UsageLogs ({cols},Timestamp,RequestId,IdempotencyKey) "
+                f"SELECT {cols},?,?,? FROM UsageLogs WHERE UserId=? ORDER BY Id LIMIT 1",
+                (stamp, ref, ref, uid),
+            )
+            db.execute(
+                "INSERT INTO CreditLedger (UserId,AmountCents,Kind,Reference,Note,CreatedAt) "
+                "VALUES (?,0,'test',?,'分页校验',CURRENT_TIMESTAMP)",
+                (uid, ref),
+            )
+    logs, credits = [
+        db.execute(f"SELECT count(*) FROM {table} WHERE UserId=?", (uid,)).fetchone()[0]
+        for table in ["UsageLogs", "CreditLedger"]
+    ]
+    db.close()
+    print("history totals", logs, credits, flush=True)
+    p.goto(base + "/logs")
+    rows = p.locator(".ant-table-row:visible")
+    expect(rows).to_have_count(100)
+    capture(p, out, "logs-first")
+    p.locator(".ant-pagination-item-2").click()
+    expect(rows).to_have_count(logs - 100)
+    capture(p, out, "logs-last")
+    p.set_viewport_size(dict(width=390, height=844))
+    capture(p, out, "logs-mobile")
+    p.set_viewport_size(dict(width=1440, height=960))
+    p.goto(base + "/users")
+    p.locator("tr").filter(has_text="billing@example.com").get_by_text(
+        "流水", exact=True
+    ).click()
+    modal = p.locator(".ant-modal:visible")
+    expect(modal.get_by_text("qa-110", exact=True)).to_be_visible()
+    capture(p, out, "ledger-first")
+    last = (credits + 9) // 10
+    modal.locator(f".ant-pagination-item-{last}").click()
+    expect(modal.locator(".ant-table-row")).to_have_count((credits - 1) % 10 + 1)
+    expect(modal.get_by_text("qa-110", exact=True)).to_have_count(0)
+    capture(p, out, "ledger-last")
+    assert modal.evaluate("el => el.contains(document.activeElement)")
+    p.keyboard.press("Escape")
+    expect(modal).to_have_count(0)
+
+    # Fault injection is confined to this run's temporary, disposable database.
+    with sqlite3.connect(root / "test.db") as fixture:
+        fixture.execute("ALTER TABLE CreditLedger RENAME TO CreditLedgerOffline")
+        try:
+            p.locator("tr").filter(has_text="billing@example.com").get_by_text(
+                "流水", exact=True
+            ).click()
+            expect(modal.get_by_text("余额流水加载失败。", exact=True)).to_be_visible()
+            capture(p, out, "ledger-failed")
+        finally:
+            fixture.execute("ALTER TABLE CreditLedgerOffline RENAME TO CreditLedger")
+    fixture.close()
+    modal.locator("button").filter(has_text=re.compile("重\\s*试")).click()
+    expect(modal.get_by_text("qa-110", exact=True)).to_be_visible()
+    p.set_viewport_size(dict(width=390, height=844))
+    capture(p, out, "ledger-mobile")
+    p.set_viewport_size(dict(width=1440, height=960))
+
+    def login(email, pwd):
+        p.locator("#account").fill(email)
+        p.locator("#password").fill(pwd)
+        p.locator("#password").press("Enter")
+        expect(p.locator(".metrics")).to_be_visible()
+
+    def tab(label):
+        t = p.get_by_role("tab", name=label)
+        t.press("Enter")
+        expect(t).to_have_attribute("aria-selected", "true")
+
+    p.goto(base + "/portal")
+    login("billing@example.com", "dummy-test-123")
+    p.route("**/client/usage-logs?*", lambda r: r.fulfill(status=503, json={}), times=1)
+    tab("调用记录")
+    retry = p.locator(".ant-alert button")
+    expect(retry).to_be_visible()
+    capture(p, out, "retry")
+    retry.press("Enter")
+    panel = p.locator(".ant-tabs-tabpane-active")
+    for label, total, name in [
+        ("调用记录", logs, "usage"),
+        ("余额流水", credits, "credits"),
+    ]:
+        tab(label)
+        expect(panel.locator(".ant-table-row")).to_have_count(10)
+        if name == "credits":
+            expect(panel.get_by_text("qa-110", exact=True)).to_be_visible()
+        last = (total + 9) // 10
+        panel.locator(f".ant-pagination-item-{last}").press("Enter")
+        expect(panel.locator(f".ant-pagination-item-{last}")).to_have_class(
+            re.compile("active")
+        )
+        expect(panel.locator(".ant-table-row")).to_have_count((total - 1) % 10 + 1)
+        capture(p, out, name + "-last")
+        p.set_viewport_size(dict(width=390, height=844))
+        capture(p, out, name + "-mobile")
+        p.set_viewport_size(dict(width=1440, height=960))
+    assert p.request.post(base + "/client/auth/logout").ok
+    panel.locator(".ant-pagination-item-1").click()
+    expect(p.locator("#account")).to_be_visible()
+    expect(p.locator(".metrics")).to_have_count(0)
+    login("portal@example.com", "local-qa-password")
+    tab("调用记录")
+    expect(panel.get_by_text("暂无调用记录")).to_be_visible()
+    capture(p, out, "second-user")
+    assert not errors, errors
+    p.close()
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Exercise YuSwitch with an isolated SQLite database and local mock provider."
@@ -817,6 +991,7 @@ def main():
                     mobile = name == "mobile"
                     scan(b, root, name, mobile, "dark" if name == "dark" else "light")
                     portal_views(b, root, name, mobile, name == "dark")
+                history_checks(b, root, server)
             finally:
                 server.shutdown()
 

@@ -9,6 +9,13 @@
 
 <ConfirmDialog @ref="confirm" />
 
+@if (loadFailed)
+{
+    <h1 class="eg-title">分组与订阅</h1>
+    <LoadFailure Message="数据加载失败，请检查服务状态后重试。" Retry="LoadAsync" />
+    return;
+}
+
 <div class="eg-pagehead">
     <div>
         <h1 class="eg-title">分组与订阅</h1>
@@ -376,45 +383,56 @@ else
                      Footer="@null" OnCancel="CloseRatesModal" MaxBodyHeight="calc(100dvh - 170px)">
         <TitleTemplate>用户专属倍率 — @ratesGroup.Name (默认 @(ratesGroup.RateMultiplier)x)</TitleTemplate>
         <ChildContent>
-            <div class="row g-2 mb-3 align-items-end">
-                <div class="col-md-6">
-                    <label class="form-label small" for="rateUserId_list">选择用户<span class="eg-req">*</span></label>
-                    <AntDesign.Select TItemValue="int" TItem="int" Id="rateUserId" Class="@(rateFieldErrors.ContainsKey("userId") ? "is-invalid" : "")" aria-describedby="rateUserIdError" aria-invalid="@(rateFieldErrors.ContainsKey("userId"))" required="true" @bind-Value="rateUserId">
-                        <SelectOptions>
-                            <AntDesign.SelectOption TItemValue="int" TItem="int" Value="0" Label="请选择用户" />
-                            @foreach (var u in allUsers)
-                            { <AntDesign.SelectOption TItemValue="int" TItem="int" Value="@u.Id" Label="@($"#{u.Id} · {u.Email}")" /> }
-                        </SelectOptions>
-                    </AntDesign.Select>
-                    @if (rateFieldErrors.TryGetValue("userId", out var ruErr)) { <div class="invalid-feedback d-block" id="rateUserIdError">@ruErr</div> }
+            @if (userRatesFailed)
+            {
+                <LoadFailure Message="用户倍率加载失败。" Retry="LoadRates" />
+            }
+            else if (userRatesLoading)
+            {
+                <AntDesign.Spin Tip="加载中…" />
+            }
+            else
+            {
+                <div class="row g-2 mb-3 align-items-end">
+                    <div class="col-md-6">
+                        <label class="form-label small" for="rateUserId_list">选择用户<span class="eg-req">*</span></label>
+                        <AntDesign.Select TItemValue="int" TItem="int" Id="rateUserId" Class="@(rateFieldErrors.ContainsKey("userId") ? "is-invalid" : "")" aria-describedby="rateUserIdError" aria-invalid="@(rateFieldErrors.ContainsKey("userId"))" required="true" @bind-Value="rateUserId">
+                            <SelectOptions>
+                                <AntDesign.SelectOption TItemValue="int" TItem="int" Value="0" Label="请选择用户" />
+                                @foreach (var u in allUsers)
+                                { <AntDesign.SelectOption TItemValue="int" TItem="int" Value="@u.Id" Label="@($"#{u.Id} · {u.Email}")" /> }
+                            </SelectOptions>
+                        </AntDesign.Select>
+                        @if (rateFieldErrors.TryGetValue("userId", out var ruErr)) { <div class="invalid-feedback d-block" id="rateUserIdError">@ruErr</div> }
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small" for="rateValue_input">专属倍率</label>
+                        <AntDesign.InputNumber Id="rateValue" Class="@(rateFieldErrors.ContainsKey("rateMultiplier") ? "is-invalid" : "")" aria-describedby="rateValueError" aria-invalid="@(rateFieldErrors.ContainsKey("rateMultiplier"))" Step="@(0.05m)" Min="0" @bind-Value="rateValue" />
+                        @if (rateFieldErrors.TryGetValue("rateMultiplier", out var rvErr)) { <div class="invalid-feedback d-block" id="rateValueError">@rvErr</div> }
+                    </div>
+                    <div class="col-md-2">
+                        <AntDesign.Button Disabled="@saving" OnClick="SaveUserRate" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="w-100">设置</AntDesign.Button>
+                    </div>
                 </div>
-                <div class="col-md-4">
-                    <label class="form-label small" for="rateValue_input">专属倍率</label>
-                    <AntDesign.InputNumber Id="rateValue" Class="@(rateFieldErrors.ContainsKey("rateMultiplier") ? "is-invalid" : "")" aria-describedby="rateValueError" aria-invalid="@(rateFieldErrors.ContainsKey("rateMultiplier"))" Step="@(0.05m)" Min="0" @bind-Value="rateValue" />
-                    @if (rateFieldErrors.TryGetValue("rateMultiplier", out var rvErr)) { <div class="invalid-feedback d-block" id="rateValueError">@rvErr</div> }
-                </div>
-                <div class="col-md-2">
-                    <AntDesign.Button Disabled="@saving" OnClick="SaveUserRate" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="w-100">设置</AntDesign.Button>
-                </div>
-            </div>
-            <AntDesign.Table DataSource="@(userRates)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
-                <ChildContent Context="r">
-                    <AntDesign.ActionColumn Title="用户">
-                        @r.UserEmail
-                    </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="专属倍率">
-                        <div class="font-monospace">
-                            @(r.RateMultiplier)x
-                        </div>
-                    </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
-                        <div class="text-end text-nowrap">
-                            <AntDesign.Button OnClick="() => RemoveUserRate(r.UserId)" Danger="true" Size="AntDesign.ButtonSize.Small">移除</AntDesign.Button>
-                        </div>
-                    </AntDesign.ActionColumn>
-                </ChildContent>
-                <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
-            </AntDesign.Table>
+                <AntDesign.Table DataSource="@(userRates)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                    <ChildContent Context="r">
+                        <AntDesign.ActionColumn Title="用户">
+                            @r.UserEmail
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="专属倍率">
+                            <div class="font-monospace">
+                                @(r.RateMultiplier)x
+                            </div>
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
+                            <div class="text-end text-nowrap">
+                                <AntDesign.Button OnClick="() => RemoveUserRate(r.UserId)" Danger="true" Size="AntDesign.ButtonSize.Small">移除</AntDesign.Button>
+                            </div>
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
+            }
             <div class="console-modal-actions">
                 <AntDesign.Button OnClick="CloseRatesModal">关闭</AntDesign.Button>
             </div>
@@ -423,11 +441,12 @@ else
 }
 
 @code {
+    private bool loadFailed;
     private string tab = "groups";
 
     private void CloseGroupModal() { if (saving) return; showGroupModal = false;  }
     private void ClosePlanModal() { if (saving) return; showPlanModal = false;  }
-    private void CloseRatesModal() { if (saving) return; showRatesModal = false;  }
+    private void CloseRatesModal() { if (saving) return; showRatesModal = false; ++userRatesVersion;  }
 
     private List<GroupDto>? groups;
     private List<PlanDto>? plans;
@@ -480,12 +499,24 @@ else
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
+    private int loadVersion;
     private async Task LoadAsync()
     {
-        try { groups = await Http.GetFromJsonAsync<List<GroupDto>>("/admin/groups"); } catch { groups = new(); }
-        try { plans = await Http.GetFromJsonAsync<List<PlanDto>>("/admin/subscription-plans"); } catch { plans = new(); }
-        try { allServices = await Http.GetFromJsonAsync<List<ServiceEntity>>("/admin/services") ?? new(); } catch { }
-        try { allUsers = await Http.GetFromJsonAsync<List<UserOpt>>("/admin/users") ?? new(); } catch { }
+        var version = ++loadVersion;
+        try
+        {
+            var nextGroups = await Http.GetFromJsonAsync<List<GroupDto>>("/admin/groups") ?? throw new InvalidDataException();
+            var nextPlans = await Http.GetFromJsonAsync<List<PlanDto>>("/admin/subscription-plans") ?? throw new InvalidDataException();
+            var nextAllServices = await Http.GetFromJsonAsync<List<ServiceEntity>>("/admin/services") ?? throw new InvalidDataException();
+            var nextAllUsers = await Http.GetFromJsonAsync<List<UserOpt>>("/admin/users") ?? throw new InvalidDataException();
+            if (version != loadVersion) return;
+            groups = nextGroups;
+            plans = nextPlans;
+            allServices = nextAllServices;
+            allUsers = nextAllUsers;
+            loadFailed = false;
+        }
+        catch { if (version == loadVersion) loadFailed = true; }
     }
 
     private void OpenCreateGroup()
@@ -582,15 +613,34 @@ else
         await LoadAsync();
     }
 
+    private bool userRatesFailed, userRatesLoading;
+    private int userRatesVersion;
+
+    private async Task LoadRates()
+    {
+        if (!showRatesModal || ratesGroup is null) return;
+        var id = ratesGroup.Id;
+        var version = ++userRatesVersion;
+        userRatesFailed = false;
+        userRatesLoading = true;
+        try
+        {
+            var rows = await Http.GetFromJsonAsync<List<UserRateDto>>($"/admin/groups/{id}/user-rates")
+                ?? throw new InvalidDataException();
+            if (version == userRatesVersion) userRates = rows;
+        }
+        catch { if (version == userRatesVersion) userRatesFailed = true; }
+        finally { if (version == userRatesVersion) userRatesLoading = false; }
+    }
+
     private async Task OpenUserRates(GroupDto g)
     {
         ratesGroup = g;
         rateUserId = 0;
         rateValue = g.RateMultiplier;
-        userRates = await Http.GetFromJsonAsync<List<UserRateDto>>($"/admin/groups/{g.Id}/user-rates") ?? new();
         rateFieldErrors.Clear();
         showRatesModal = true;
-
+        await LoadRates();
     }
 
     private async Task SaveUserRate()
@@ -604,7 +654,7 @@ else
             var resp = await Http.PutAsJsonAsync($"/admin/groups/{ratesGroup.Id}/user-rates", new { userId = rateUserId, rateMultiplier = (decimal?)rateValue });
             if (resp.IsSuccessStatusCode)
             {
-                userRates = await Http.GetFromJsonAsync<List<UserRateDto>>($"/admin/groups/{ratesGroup.Id}/user-rates") ?? new();
+                await LoadRates();
                 Toasts.Ok("已设置用户专属倍率");
             }
             else if (!await ShowFieldErrors(resp, rateFieldErrors)) await ToastError(resp);
@@ -617,7 +667,7 @@ else
         if (ratesGroup is null) return;
         var resp = await Http.PutAsJsonAsync($"/admin/groups/{ratesGroup.Id}/user-rates", new { userId = uid, rateMultiplier = (decimal?)null });
         if (resp.IsSuccessStatusCode)
-            userRates = await Http.GetFromJsonAsync<List<UserRateDto>>($"/admin/groups/{ratesGroup.Id}/user-rates") ?? new();
+            await LoadRates();
         else if (!await ShowFieldErrors(resp, rateFieldErrors)) await ToastError(resp);
     }
 

@@ -89,8 +89,8 @@ public class UsageService : IDisposable
 
     public void Record(UsageLogEntity entry)
     {
-        if (_ch.Writer.TryWrite(entry))
-            Notify(entry);
+        // Publish only persisted rows so live views and paged queries use the same ID.
+        _ch.Writer.TryWrite(entry);
     }
 
     public void Notify(UsageLogEntity entry)
@@ -112,7 +112,7 @@ public class UsageService : IDisposable
         e.Success, e.StatusCode, e.PromptTokens, e.CompletionTokens, e.TotalTokens,
         e.ReasoningTokens, e.CacheCreationTokens, e.CacheReadTokens, e.CacheHit,
         e.LatencyMs, e.TtftMs, e.Stream, e.PromptPreview, e.ResponsePreview, e.Error,
-        e.Cost, e.BillingStatus, e.BaseCost, e.UpstreamCost, e.RateMultiplier, e.GroupName, e.BillingType);
+        e.Cost, e.BillingStatus, e.BaseCost, e.UpstreamCost, e.RateMultiplier, e.GroupName, e.BillingType, e.Id);
 
     private async Task DrainAsync()
     {
@@ -148,12 +148,14 @@ public class UsageService : IDisposable
                         billed.CacheHit = billed.CacheHit || e.CacheHit;
                         if (string.IsNullOrEmpty(billed.RequestId)) billed.RequestId = e.RequestId;
                         await db.SaveChangesAsync();
+                        Notify(billed);
                         consecutiveFailures = 0;
                         continue;
                     }
                 }
                 db.UsageLogs.Add(e);
                 await db.SaveChangesAsync();
+                Notify(e);
                 consecutiveFailures = 0;
             }
             catch (Exception ex)

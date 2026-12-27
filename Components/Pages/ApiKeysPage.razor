@@ -8,6 +8,13 @@
 
 <ConfirmDialog @ref="confirm" />
 
+@if (loadFailed)
+{
+    <h1 class="eg-title">API Key 管理</h1>
+    <LoadFailure Message="数据加载失败，请检查服务状态后重试。" Retry="LoadAsync" />
+    return;
+}
+
 <div class="eg-pagehead">
     <div>
         <h1 class="eg-title">API Key 管理</h1>
@@ -195,6 +202,7 @@ else
 }
 
 @code {
+    private bool loadFailed;
     private string BaseUrl => Nav.BaseUri;
     private List<ApiKeyEntity>? keys;
     private sealed record Owner(int Id, string Email);
@@ -215,18 +223,23 @@ else
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
+    private int loadVersion;
     private async Task LoadAsync()
     {
-        try { keys = await Http.GetFromJsonAsync<List<ApiKeyEntity>>("/admin/apikeys"); }
-        catch { keys = new(); Toasts.Error("读取 API Key 列表失败，请刷新后重试。"); }
-        bindingsLoaded = false;
+        var version = ++loadVersion;
         try
         {
-            owners = await Http.GetFromJsonAsync<List<Owner>>("/admin/users") ?? new();
-            groups = await Http.GetFromJsonAsync<List<GroupOption>>("/admin/groups") ?? new();
+            var nextKeys = await Http.GetFromJsonAsync<List<ApiKeyEntity>>("/admin/apikeys") ?? throw new InvalidDataException();
+            var nextOwners = await Http.GetFromJsonAsync<List<Owner>>("/admin/users") ?? throw new InvalidDataException();
+            var nextGroups = await Http.GetFromJsonAsync<List<GroupOption>>("/admin/groups") ?? throw new InvalidDataException();
+            if (version != loadVersion) return;
+            keys = nextKeys;
+            owners = nextOwners;
+            groups = nextGroups;
             bindingsLoaded = true;
+            loadFailed = false;
         }
-        catch { Toasts.Error("无法加载用户或分组，已保留原有绑定。"); }
+        catch { if (version == loadVersion) loadFailed = true; }
     }
 
     private void OpenCreate()

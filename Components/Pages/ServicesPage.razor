@@ -7,6 +7,13 @@
 
 <ConfirmDialog @ref="confirm" />
 
+@if (loadFailed)
+{
+    <h1 class="eg-title">服务管理</h1>
+    <LoadFailure Message="数据加载失败，请检查服务状态后重试。" Retry="LoadAsync" />
+    return;
+}
+
 <div class="eg-pagehead">
     <div>
         <h1 class="eg-title">服务管理</h1>
@@ -273,6 +280,16 @@ else
                      Footer="@null" OnCancel="CloseModels" MaxBodyHeight="calc(100dvh - 170px)">
         <TitleTemplate>模型管理 — @modelsService?.Name <small class="text-muted fs-6">(@(models?.Count ?? 0) 个)</small></TitleTemplate>
         <ChildContent>
+            @if (modelsFailed)
+            {
+                <LoadFailure Message="模型列表加载失败。" Retry="LoadModels" />
+            }
+            else if (modelsLoading)
+            {
+                <AntDesign.Spin Tip="加载中…" />
+            }
+            else
+            {
                 @if (modelsService is not null)
                 {
                     <AntDesign.Button Disabled="@IsBusy(modelsService.Id, "discover")" OnClick="() => DiscoverModels(modelsService.Id)" AriaLabel="从上游 /models 拉取模型列表并导入" Size="AntDesign.ButtonSize.Small">
@@ -280,128 +297,130 @@ else
                     </AntDesign.Button>
                 }
 
-            <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small">
-                <MessageTemplate><strong>模型映射</strong>：ModelName 是客户端看到的名称；UpstreamModel 是发给上游的真实名（留空=同 ModelName）；Aliases 是额外匹配名（逗号分隔）。
-                点击表格中的行可直接编辑该模型。</MessageTemplate>
-            </AntDesign.Alert>
-            @if (modelError is not null)
-            {
-                <AntDesign.Alert Type="AntDesign.AlertType.Error" ShowIcon="true" Class="console-alert py-2 small">
-                    <MessageTemplate>@modelError</MessageTemplate>
+                <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small">
+                    <MessageTemplate><strong>模型映射</strong>：ModelName 是客户端看到的名称；UpstreamModel 是发给上游的真实名（留空=同 ModelName）；Aliases 是额外匹配名（逗号分隔）。
+                    点击表格中的行可直接编辑该模型。</MessageTemplate>
                 </AntDesign.Alert>
+                @if (modelError is not null)
+                {
+                    <AntDesign.Alert Type="AntDesign.AlertType.Error" ShowIcon="true" Class="console-alert py-2 small">
+                        <MessageTemplate>@modelError</MessageTemplate>
+                    </AntDesign.Alert>
+                }
+                <div class="row g-2 mb-3">
+                    <div class="col-md-3">
+                        <AntDesign.Input Placeholder="模型名称 (客户端)" @bind-Value="newModelName" />
+                    </div>
+                    <div class="col-md-3">
+                        <AntDesign.Input Placeholder="上游真实名 (留空=同名)" @bind-Value="newModelUpstream" />
+                    </div>
+                    <div class="col-md-3">
+                        <AntDesign.Input Placeholder="别名 (逗号分隔)" @bind-Value="newModelAliases" />
+                    </div>
+                    <div class="col-md-1">
+                        <div class="form-check">
+                            <label class="form-check-label console-switch-label">
+                                <AntDesign.Switch @bind-Checked="newModelVision" />
+                                <span>视觉</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="col-md-1">
+                        <div class="form-check">
+                            <label class="form-check-label console-switch-label">
+                                <AntDesign.Switch @bind-Checked="newModelTools" />
+                                <span>工具</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="col-md-1">
+                        <AntDesign.Button OnClick="AddModel" Class="w-100">添加模型</AntDesign.Button>
+                    </div>
+                </div>
+                <AntDesign.Table DataSource="@(models ?? new List<ModelEntity>())" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+                    <ChildContent Context="m">
+                        <AntDesign.ActionColumn Title="客户端名">
+                            @if (editingModelId == m.Id)
+                            {
+                                <AntDesign.Input @bind-Value="editingModel.ModelName" />
+                            }
+                            else
+                            {
+                                @m.ModelName
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="上游名">
+                            @if (editingModelId == m.Id)
+                            {
+                                <AntDesign.Input Placeholder="(同名)" @bind-Value="editingModel.UpstreamModel" />
+                            }
+                            else
+                            {
+                                <small class="text-muted">@(string.IsNullOrEmpty(m.UpstreamModel) ? "(同名)" : m.UpstreamModel)</small>
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="别名">
+                            @if (editingModelId == m.Id)
+                            {
+                                <AntDesign.Input Placeholder="别名 (逗号分隔)" @bind-Value="editingModel.Aliases" />
+                            }
+                            else
+                            {
+                                <small class="text-muted">@m.Aliases</small>
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="视觉">
+                            @if (editingModelId == m.Id)
+                            {
+                                <AntDesign.Switch @bind-Checked="editingModel.SupportsVision" />
+                            }
+                            else
+                            {
+                                @if (m.SupportsVision) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> }
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="工具">
+                            @if (editingModelId == m.Id)
+                            {
+                                <AntDesign.Switch @bind-Checked="editingModel.SupportsTools" />
+                            }
+                            else
+                            {
+                                @if (m.SupportsTools) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> }
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="启用">
+                            @if (editingModelId == m.Id)
+                            {
+                                <AntDesign.Switch @bind-Checked="editingModel.Enabled" />
+                            }
+                            else
+                            {
+                                @if (m.Enabled) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> } else { <AntDesign.Tag Color="@("default")">停用</AntDesign.Tag> }
+                            }
+                        </AntDesign.ActionColumn>
+                        <AntDesign.ActionColumn Title="操作" Fixed="AntDesign.ColumnFixPlacement.Right">
+                            @if (editingModelId == m.Id)
+                            {
+                                <AntDesign.Button OnClick="SaveModelEdit" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="me-1">保存</AntDesign.Button>
+                                <AntDesign.Button OnClick="CancelModelEdit" Size="AntDesign.ButtonSize.Small">取消</AntDesign.Button>
+                            }
+                            else
+                            {
+                                <AntDesign.Button Size="AntDesign.ButtonSize.Small" OnClick="() => StartModelEdit(m)">编辑</AntDesign.Button>
+                                <AntDesign.Button OnClick="() => DeleteModel(m.Id)" OnClickStopPropagation="true" Danger="true" Size="AntDesign.ButtonSize.Small">删除</AntDesign.Button>
+                            }
+                        </AntDesign.ActionColumn>
+                    </ChildContent>
+                    <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
+                </AntDesign.Table>
             }
-            <div class="row g-2 mb-3">
-                <div class="col-md-3">
-                    <AntDesign.Input Placeholder="模型名称 (客户端)" @bind-Value="newModelName" />
-                </div>
-                <div class="col-md-3">
-                    <AntDesign.Input Placeholder="上游真实名 (留空=同名)" @bind-Value="newModelUpstream" />
-                </div>
-                <div class="col-md-3">
-                    <AntDesign.Input Placeholder="别名 (逗号分隔)" @bind-Value="newModelAliases" />
-                </div>
-                <div class="col-md-1">
-                    <div class="form-check">
-                        <label class="form-check-label console-switch-label">
-                            <AntDesign.Switch @bind-Checked="newModelVision" />
-                            <span>视觉</span>
-                        </label>
-                    </div>
-                </div>
-                <div class="col-md-1">
-                    <div class="form-check">
-                        <label class="form-check-label console-switch-label">
-                            <AntDesign.Switch @bind-Checked="newModelTools" />
-                            <span>工具</span>
-                        </label>
-                    </div>
-                </div>
-                <div class="col-md-1">
-                    <AntDesign.Button OnClick="AddModel" Class="w-100">添加模型</AntDesign.Button>
-                </div>
-            </div>
-            <AntDesign.Table DataSource="@(models ?? new List<ModelEntity>())" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
-                <ChildContent Context="m">
-                    <AntDesign.ActionColumn Title="客户端名">
-                        @if (editingModelId == m.Id)
-                        {
-                            <AntDesign.Input @bind-Value="editingModel.ModelName" />
-                        }
-                        else
-                        {
-                            @m.ModelName
-                        }
-                    </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="上游名">
-                        @if (editingModelId == m.Id)
-                        {
-                            <AntDesign.Input Placeholder="(同名)" @bind-Value="editingModel.UpstreamModel" />
-                        }
-                        else
-                        {
-                            <small class="text-muted">@(string.IsNullOrEmpty(m.UpstreamModel) ? "(同名)" : m.UpstreamModel)</small>
-                        }
-                    </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="别名">
-                        @if (editingModelId == m.Id)
-                        {
-                            <AntDesign.Input Placeholder="别名 (逗号分隔)" @bind-Value="editingModel.Aliases" />
-                        }
-                        else
-                        {
-                            <small class="text-muted">@m.Aliases</small>
-                        }
-                    </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="视觉">
-                        @if (editingModelId == m.Id)
-                        {
-                            <AntDesign.Switch @bind-Checked="editingModel.SupportsVision" />
-                        }
-                        else
-                        {
-                            @if (m.SupportsVision) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> }
-                        }
-                    </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="工具">
-                        @if (editingModelId == m.Id)
-                        {
-                            <AntDesign.Switch @bind-Checked="editingModel.SupportsTools" />
-                        }
-                        else
-                        {
-                            @if (m.SupportsTools) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> }
-                        }
-                    </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="启用">
-                        @if (editingModelId == m.Id)
-                        {
-                            <AntDesign.Switch @bind-Checked="editingModel.Enabled" />
-                        }
-                        else
-                        {
-                            @if (m.Enabled) { <AntDesign.Tag Color="@("green")">✓</AntDesign.Tag> } else { <AntDesign.Tag Color="@("default")">停用</AntDesign.Tag> }
-                        }
-                    </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="操作" Fixed="AntDesign.ColumnFixPlacement.Right">
-                        @if (editingModelId == m.Id)
-                        {
-                            <AntDesign.Button OnClick="SaveModelEdit" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="me-1">保存</AntDesign.Button>
-                            <AntDesign.Button OnClick="CancelModelEdit" Size="AntDesign.ButtonSize.Small">取消</AntDesign.Button>
-                        }
-                        else
-                        {
-                            <AntDesign.Button Size="AntDesign.ButtonSize.Small" OnClick="() => StartModelEdit(m)">编辑</AntDesign.Button>
-                            <AntDesign.Button OnClick="() => DeleteModel(m.Id)" OnClickStopPropagation="true" Danger="true" Size="AntDesign.ButtonSize.Small">删除</AntDesign.Button>
-                        }
-                    </AntDesign.ActionColumn>
-                </ChildContent>
-                <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
-            </AntDesign.Table>
         </ChildContent>
     </AntDesign.Modal>
 }
 
 @code {
+    private bool loadFailed;
     private List<ServiceEntity>? services;
     private List<string>? providerTypes;
     private bool showEditor;
@@ -458,16 +477,22 @@ else
 
     private bool IsBusy(int id, string op) => busy.Contains($"{op}:{id}");
 
-    protected override async Task OnInitializedAsync()
-    {
-        await LoadAsync();
-        try { providerTypes = await Http.GetFromJsonAsync<List<string>>("/admin/provider-types"); } catch { }
-    }
+    protected override Task OnInitializedAsync() => LoadAsync();
 
+    private int loadVersion;
     private async Task LoadAsync()
     {
-        try { services = await Http.GetFromJsonAsync<List<ServiceEntity>>("/admin/services"); }
-        catch { services = new(); }
+        var version = ++loadVersion;
+        try
+        {
+            var nextServices = await Http.GetFromJsonAsync<List<ServiceEntity>>("/admin/services") ?? throw new InvalidDataException();
+            var nextProviderTypes = await Http.GetFromJsonAsync<List<string>>("/admin/provider-types") ?? throw new InvalidDataException();
+            if (version != loadVersion) return;
+            services = nextServices;
+            providerTypes = nextProviderTypes;
+            loadFailed = false;
+        }
+        catch { if (version == loadVersion) loadFailed = true; }
     }
 
     private void OpenCreate()
@@ -686,13 +711,33 @@ else
             }
             // Refresh models list if that service's modal is open.
             if (modelsService?.Id == id)
-                models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{id}/models");
+                await LoadModels();
         }
         catch (Exception ex)
         {
             Toasts.Error($"请求失败: {ex.Message}");
         }
         finally { busy.Remove($"discover:{id}"); }
+    }
+
+    private bool modelsFailed, modelsLoading;
+    private int modelsVersion;
+
+    private async Task LoadModels()
+    {
+        if (!showModels || modelsService is null) return;
+        var id = modelsService.Id;
+        var version = ++modelsVersion;
+        modelsFailed = false;
+        modelsLoading = true;
+        try
+        {
+            var rows = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{id}/models")
+                ?? throw new InvalidDataException();
+            if (version == modelsVersion) models = rows;
+        }
+        catch { if (version == modelsVersion) modelsFailed = true; }
+        finally { if (version == modelsVersion) modelsLoading = false; }
     }
 
     private async Task EditModels(ServiceEntity s)
@@ -703,13 +748,12 @@ else
         newModelVision = newModelTools = false;
         showModels = true;
         modelError = null;
-        try { models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{s.Id}/models"); }
-        catch { models = new(); }
+        await LoadModels();
     }
 
     private void CloseModels()
     {
-        showModels = false;
+        showModels = false; ++modelsVersion;
         editingModelId = 0;
     }
 
@@ -741,7 +785,7 @@ else
         Toasts.Ok("模型已保存");
         await LoadAsync();
         if (modelsService is not null)
-            models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{modelsService.Id}/models");
+            await LoadModels();
     }
 
     private async Task AddModel()
@@ -762,7 +806,7 @@ else
         modelError = null;
         await LoadAsync();
         newModelName = ""; newModelUpstream = ""; newModelAliases = ""; newModelVision = false; newModelTools = false;
-        models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{modelsService.Id}/models");
+        await LoadModels();
     }
 
     private async Task DeleteModel(int id)
@@ -772,7 +816,7 @@ else
         if (!result.IsSuccessStatusCode) { modelError = "删除模型失败，请刷新后重试。"; return; }
         await LoadAsync();
         if (modelsService is not null)
-            models = await Http.GetFromJsonAsync<List<ModelEntity>>($"/admin/services/{modelsService.Id}/models");
+            await LoadModels();
     }
 
     private void ResetEditorExtras()

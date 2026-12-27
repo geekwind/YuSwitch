@@ -7,6 +7,13 @@
 
 <PageTitle>用户与计费</PageTitle>
 
+@if (loadFailed)
+{
+    <h1 class="eg-title">用户与计费</h1>
+    <LoadFailure Message="数据加载失败，请检查服务状态后重试。" Retry="LoadAsync" />
+    return;
+}
+
 <div class="eg-pagehead">
     <div>
         <h1 class="eg-title">用户与计费</h1>
@@ -287,11 +294,15 @@ else
                     <AntDesign.Input Id="asNotes" Placeholder="管理员开通/续期" @bind-Value="assignNotes" />
                 </div>
                 <div class="col-md-2">
-                    <AntDesign.Button OnClick="AssignSub" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="w-100">开通 / 续期</AntDesign.Button>
+                    <AntDesign.Button OnClick="AssignSub" Loading="@saving" Disabled="@(userSubs is null)" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="w-100">开通 / 续期</AntDesign.Button>
                 </div>
             </div>
 
-            @if (userSubs is null)
+            @if (subsFailed)
+            {
+                <LoadFailure Message="订阅记录加载失败。" Retry="LoadSubs" />
+            }
+            else if (userSubs is null)
             {
                 <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 加载中...</p>
             }
@@ -352,11 +363,15 @@ else
                      Footer="@null" OnCancel="CloseLedger" MaxBodyHeight="calc(100dvh - 170px)">
         <TitleTemplate>余额流水 — @ledgerUser.Email</TitleTemplate>
         <ChildContent>
-            <div class="d-flex gap-4 mb-3 small">
+            <div class="d-flex flex-wrap gap-2 mb-3 small" tabindex="-1" @ref="ledgerSummary">
                 <span><strong>当前余额：</strong>@UiFormat.Yuan(ledgerUser.Balance, 2, 10) (@UiFormat.Usd(ledgerUser.Balance, Settings.UsdToCnyRate))</span>
                 <span><strong>累计消费：</strong>@UiFormat.Yuan(ledgerUser.TotalSpent, 2, 10) (@UiFormat.Usd(ledgerUser.TotalSpent, Settings.UsdToCnyRate))</span>
             </div>
-            @if (ledgerEntries is null)
+            @if (ledgerFailed)
+            {
+                <LoadFailure Message="余额流水加载失败。" Retry="LoadLedger" />
+            }
+            else if (ledgerEntries is null)
             {
                 <p><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 加载中...</p>
             }
@@ -390,6 +405,12 @@ else
                     </ChildContent>
                     <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
                 </AntDesign.Table>
+                @if (ledgerTotal > LedgerPageSize)
+                {
+                    <AntDesign.Pagination Current="@ledgerPage" PageSize="@LedgerPageSize" Total="@ledgerTotal"
+                                          Responsive="true" ShowLessItems="true" Class="mt-3"
+                                          ShowSizeChanger="false" OnChange="ChangeLedgerPage" />
+                }
             }
             <div class="console-modal-actions">
                 <AntDesign.Button OnClick="CloseLedger">关闭</AntDesign.Button>
@@ -399,13 +420,14 @@ else
 }
 
 @code {
+    private bool loadFailed;
     private List<AdminUserDto>? users;
 
     private void CloseCreate() { if (saving) return; showCreate = false;  }
     private void CloseEdit() { if (saving) return; showEdit = false;  }
     private void CloseAdjust() { if (saving) return; showAdjust = false;  }
-    private void CloseSubs() { if (saving) return; showSubs = false;  }
-    private void CloseLedger() { if (saving) return; showLedger = false;  }
+    private void CloseSubs() { if (saving) return; showSubs = false; ++subVersion; }
+    private void CloseLedger() { if (saving) return; showLedger = false; ++ledgerVersion; }
     private List<GroupOpt> subGroups = new();
     private bool saving;
     private Dictionary<string, string> fieldErrors = new();
@@ -446,15 +468,20 @@ else
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
+    private int loadVersion;
     private async Task LoadAsync()
     {
-        try { users = await Http.GetFromJsonAsync<List<AdminUserDto>>("/admin/users"); } catch { users = new(); }
+        var version = ++loadVersion;
         try
         {
-            var grps = await Http.GetFromJsonAsync<List<GroupOpt>>("/admin/groups") ?? new();
-            subGroups = grps.Where(g => g.SubscriptionType == "subscription").ToList();
+            var nextUsers = await Http.GetFromJsonAsync<List<AdminUserDto>>("/admin/users") ?? throw new InvalidDataException();
+            var nextGrps = await Http.GetFromJsonAsync<List<GroupOpt>>("/admin/groups") ?? throw new InvalidDataException();
+            if (version != loadVersion) return;
+            users = nextUsers;
+            subGroups = nextGrps.Where(g => g.SubscriptionType == "subscription").ToList();
+            loadFailed = false;
         }
-        catch { }
+        catch { if (version == loadVersion) loadFailed = true; }
     }
 
     private void OpenCreate()
@@ -537,12 +564,30 @@ else
         fieldErrors.Clear();
         showSubs = true;
 
-        userSubs = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{u.Id}/subscriptions") ?? new();
+        await LoadSubs();
+    }
+
+    private bool subsFailed;
+    private int subVersion;
+
+    private async Task LoadSubs()
+    {
+        if (subUser is null || !showSubs) return;
+        var version = ++subVersion;
+        subsFailed = false;
+        userSubs = null;
+        try
+        {
+            var rows = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{subUser.Id}/subscriptions")
+                ?? throw new InvalidDataException();
+            if (version == subVersion) userSubs = rows;
+        }
+        catch { if (version == subVersion) subsFailed = true; }
     }
 
     private async Task AssignSub()
     {
-        if (subUser is null || saving) return;
+        if (subUser is null || userSubs is null || saving) return;
         fieldErrors.Clear();
         if (assignGroupId == 0) { fieldErrors["groupId"] = "请选择订阅分组"; return; }
         saving = true;
@@ -552,7 +597,7 @@ else
             if (resp.IsSuccessStatusCode)
             {
                 Toasts.Ok("订阅已开通/续期");
-                userSubs = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{subUser.Id}/subscriptions") ?? new();
+                await LoadSubs();
                 await LoadAsync();
             }
             else if (!await ShowFieldErrors(resp)) await ToastError(resp);
@@ -566,7 +611,7 @@ else
         if (resp.IsSuccessStatusCode)
         {
             if (subUser is not null)
-                userSubs = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{subUser.Id}/subscriptions") ?? new();
+                await LoadSubs();
             Toasts.Ok("已重置周期用量");
         }
         else await ToastError(resp);
@@ -578,21 +623,52 @@ else
         if (resp.IsSuccessStatusCode)
         {
             if (subUser is not null)
-                userSubs = await Http.GetFromJsonAsync<List<UserSubDto>>($"/admin/users/{subUser.Id}/subscriptions") ?? new();
+                await LoadSubs();
         }
         else if (!await ShowFieldErrors(resp)) await ToastError(resp);
     }
 
-    private async Task OpenLedger(AdminUserDto u)
+    private ElementReference ledgerSummary;
+    private const int LedgerPageSize = 10;
+    private int ledgerPage, ledgerTotal, ledgerVersion;
+    private bool ledgerFailed;
+
+    private Task OpenLedger(AdminUserDto u)
     {
-        ledgerUser = u; ledgerEntries = null; showLedger = true;
+        ledgerUser = u;
+        ledgerPage = 1;
+        showLedger = true;
+        return LoadLedger();
+    }
+
+    private async Task ChangeLedgerPage(PaginationEventArgs args)
+    {
+        // The pager unmounts during loading. Keep keyboard focus inside the modal.
+        var version = ledgerVersion;
+        await ledgerSummary.FocusAsync();
+        if (version != ledgerVersion) return;
+        ledgerPage = args.Page;
+        await LoadLedger();
+    }
+
+    private async Task LoadLedger()
+    {
+        if (ledgerUser is null || !showLedger) return;
+        var version = ++ledgerVersion;
+        ledgerFailed = false;
+        ledgerEntries = null;
         try
         {
-            var data = await Http.GetFromJsonAsync<UserCreditsResp>($"/admin/users/{u.Id}/credits");
-            if (data?.user is not null) ledgerUser = data.user;
-            ledgerEntries = data?.entries ?? new();
+            var offset = (ledgerPage - 1) * LedgerPageSize;
+            var data = await Http.GetFromJsonAsync<UserCreditsResp>(
+                $"/admin/users/{ledgerUser.Id}/credits?limit={LedgerPageSize}&offset={offset}");
+            if (version != ledgerVersion) return;
+            if (data?.user is null || data.entries is null) throw new InvalidDataException();
+            ledgerUser = data.user;
+            ledgerTotal = data.total;
+            ledgerEntries = data.entries;
         }
-        catch { ledgerEntries = new(); }
+        catch { if (version == ledgerVersion) ledgerFailed = true; }
     }
 
     private async Task<bool> ShowFieldErrors(HttpResponseMessage resp)
@@ -634,7 +710,7 @@ else
     }
 
     private class ValidationBody { public Dictionary<string, string>? errors { get; set; } }
-    private class UserCreditsResp { public AdminUserDto? user { get; set; } public List<CreditLedgerDto>? entries { get; set; } }
+    private class UserCreditsResp { public int total { get; set; } public AdminUserDto? user { get; set; } public List<CreditLedgerDto>? entries { get; set; } }
     private class GroupOpt { public int Id { get; set; } public string Name { get; set; } = ""; public string SubscriptionType { get; set; } = "standard"; }
 
     public class AdminUserDto

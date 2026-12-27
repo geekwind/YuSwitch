@@ -17,7 +17,7 @@ public record NewLogItem(
     string PromptPreview, string ResponsePreview, string Error,
     long Cost = 0, string BillingStatus = "unbilled",
     long BaseCost = 0, long UpstreamCost = 0, decimal RateMultiplier = 1.0m,
-    string GroupName = "", string BillingType = "");
+    string GroupName = "", string BillingType = "", long Id = 0);
 
 /// <summary>
 /// Notification context that carries optional metadata about the event.

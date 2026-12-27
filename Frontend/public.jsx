@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Alert, App, Button, Card, ConfigProvider, Form, Input, Select, Space, Spin,
   Statistic, Table, Tabs, Tag, Typography, theme } from 'antd'
@@ -29,6 +29,7 @@ async function request(path, method = 'GET', body) {
     err.status = res.status
     throw err
   }
+  if (method==='GET' && !data) throw new Error('服务返回了无效数据，请重试')
   return data
 }
 
@@ -99,11 +100,38 @@ function Login({onLogin}) {
   </AuthFrame>
 }
 
-function Grid({rows,columns,empty}) {
+function Grid({rows,columns,empty,pagination}) {
   return <Table size="middle" dataSource={rows} columns={columns} scroll={{x:'max-content'}}
-    rowKey="_key" locale={{emptyText:empty}} pagination={{pageSize:10,hideOnSinglePage:true,showSizeChanger:false}}/>
+    rowKey="_key" locale={{emptyText:empty}} pagination={{pageSize:10,hideOnSinglePage:true,showSizeChanger:false,...pagination}}/>
 }
 const indexed = list => (list || []).map((item,i) => ({...item,_key:item.id ?? i}))
+
+function HistoryGrid({path,field,expired,...props}) {
+  const [page,setPage]=useState(1)
+  const [result,setResult]=useState(null)
+  const [attempt,retry]=useState(0)
+  useEffect(()=>{
+    let active=true
+    request(path+'?limit=10&offset='+(page-1)*10).then(data=>{
+      if (!active) return
+      if (!Array.isArray(data[field]) || !Number.isInteger(data.total))
+        throw new Error('记录格式异常')
+      const last=Math.max(1,Math.ceil(data.total/10))
+      if (page>last) setPage(last)
+      else setResult({rows:indexed(data[field]),total:data.total})
+    }).catch(e=>{
+      if (!active) return
+      if (e.status===401) expired()
+      else setResult({error:'加载失败。'+e.message})
+    })
+    return ()=>{active=false}
+  },[path,field,page,attempt,expired])
+  if (!result) return <Spin aria-label="加载中"/>
+  if (result.error) return <Alert showIcon type="error" message={result.error}
+    action={<Button onClick={()=>{setResult(null);retry(n=>n+1)}}>重试</Button>}/>
+  return <Grid {...props} rows={result.rows} pagination={{current:page,total:result.total,
+    responsive:true,showLessItems:true,showTotal:n=>'共 '+n+' 条',onChange:n=>{if(n!==page){setResult(null);setPage(n)}}}}/>
+}
 
 function Keys({data,act,busy}) {
   const [form] = Form.useForm()
@@ -194,19 +222,30 @@ function Portal() {
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [tab,setTab]=useState('keys')
+  const generation=useRef(0)
+  const expired=useCallback(()=>{
+    ++generation.current
+    setData(null)
+    setPending(false)
+    setError('')
+    setTab('keys')
+  },[])
   async function refresh() {
+    const version=++generation.current
     setPending(true)
     setError('')
     try {
       const me=await request('auth/me')
-      const [keys,subs,models,logs,credits]=await Promise.all([
-        request('auth/api-keys'),request('subscriptions'),request('models'),
-        request('usage-logs?limit=50&offset=0'),request('auth/credits')])
-      setData({me,keys,subs,models,logs,credits})
+      const [keys,subs,models]=await Promise.all([
+        request('auth/api-keys'),request('subscriptions'),request('models')])
+      if (![keys.items,subs.availableGroups,subs.subscriptions,subs.plans,models.data].every(Array.isArray))
+        throw new Error('账户数据格式异常')
+      if (version===generation.current) setData({me,keys,subs,models,version})
     } catch(e) {
-      if (e.status===401) setData(null)
+      if (version!==generation.current) return
+      if (e.status===401) expired()
       else setError('加载失败。'+e.message)
-    } finally {setPending(false)}
+    } finally {if(version===generation.current) setPending(false)}
   }
   useEffect(()=>{if(pending) refresh()},[])
   async function act(path,method,body,success) {
@@ -215,24 +254,24 @@ function Portal() {
     try {
       await request(path,method,body)
       message.success(success)
-      if (path==='auth/logout') {setData(null);setError('');setTab('keys')}
+      if (path==='auth/logout') expired()
       else await refresh()
       return true
     } catch(e) {
-      if (e.status===401) setData(null)
+      if (e.status===401) expired()
       message.error(e.message)
       return false
     } finally {setBusy(false)}
   }
-  const notice=error?<Alert message={error} type="error" showIcon action={<Button onClick={refresh}>重新加载</Button>}/>:null
+  const notice=error?<Alert message={error} type="error" showIcon action={<Button disabled={busy||pending} onClick={refresh}>重新加载</Button>}/>:null
   if (!data) return pending?<div className="auth-wrap"><Spin size="large"/></div>:notice||<Login onLogin={refresh}/>
-  const {me,keys,subs,models,logs,credits}=data
+  const {me,keys,subs,models,version}=data
   const fx=me.usdToCnyRate||7.2
   const panels=[
     {key:'keys',label:'我的 API Keys',children:<Keys data={data} act={act} busy={busy||pending}/>},
     {key:'subs',label:'订阅套餐',children:<Plans data={data} act={act} busy={busy||pending}/>},
     {key:'models',label:'模型与单价',children:<Models models={models}/>},
-    {key:'logs',label:'调用记录',children:<Grid rows={indexed(logs.items)} empty="暂无调用记录" columns={[
+    {key:'logs',label:'调用记录',children:<HistoryGrid key={version} path="usage-logs" field="items" expired={expired} empty="暂无调用记录" columns={[
       col('时间','timestamp',date),col('模型','model',(v,l)=><>{v} {l.longContextApplied && tag('长文本')}</>),
       col('输入 / 输出',null,(_,l)=>[l.promptTokens,l.completionTokens].join(' / ')),
       col('推理 / 缓存读 / 缓存写',null,(_,l)=>[l.reasoningTokens,l.cacheReadTokens,l.cacheCreationTokens].join(' / ')),
@@ -240,7 +279,7 @@ function Portal() {
       col('状态','statusCode',(v,l)=>tag(v||(l.success?'成功':'失败'),l.success?'green':'red')),
       col('费用','costCny',v=><>{money(v)}<br/>{money(v/fx,'$')}</>),col('计费状态','billingStatus')
     ]}/>},
-    {key:'credits',label:'余额流水',children:<Grid rows={indexed(credits.entries)} empty="暂无流水" columns={[
+    {key:'credits',label:'余额流水',children:<HistoryGrid key={version} path="auth/credits" field="entries" expired={expired} empty="暂无流水" columns={[
       col('时间','createdAt',date), col('类型','kind',v=>tag(v)),col('变动','amountCny',v=><Typography.Text type={v<0?'danger':'success'}>{v>0?'+':''}{money(v)}</Typography.Text>),
       col('参考','reference'),col('备注','note')
     ]}/>}

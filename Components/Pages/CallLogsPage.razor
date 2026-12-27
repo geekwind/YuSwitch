@@ -2,7 +2,6 @@
 @page "/logs"
 @inject HttpClient Http
 @inject IJSRuntime Js
-@inject ToastService Toasts
 @inject RealtimeNotificationService Notifications
 @using YuSwitch.Services
 @implements IDisposable
@@ -52,10 +51,10 @@ else if (logs is null || logs.Count == 0)
 else
 {
     <div class="eg-table-wrap" role="region" aria-label="调用日志列表" tabindex="0">
-    <AntDesign.Table DataSource="@(logs)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content" RowKey="l => RowId(l)">
+    <AntDesign.Table DataSource="@(logs)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content" RowKey="l => l.id">
         <ChildContent Context="l">
             <AntDesign.ActionColumn Title="时间">
-                <span class="eg-mono-dim">@l.timestamp?.Substring(11, 8)</span>
+                <span class="eg-mono-dim">@l.timestamp.ToString("HH:mm:ss")</span>
             </AntDesign.ActionColumn>
             <AntDesign.ActionColumn Title="调用链路 (别名 → 真实模型)">
                 <span class="eg-chain2">
@@ -126,9 +125,9 @@ else
         <EmptyTemplate><AntDesign.Empty Description="@("暂无数据")" /></EmptyTemplate>
     </AntDesign.Table>
     </div>
-    <div class="d-flex justify-content-between align-items-center mt-2">
+    <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mt-2">
         <small class="text-muted">共 @total 条 · 第 @(page + 1)/@TotalPages 页</small>
-        <Pagination Current="@(page + 1)" PageSize="@PageSize" Total="@total" ShowSizeChanger="false" OnChange="ChangePage" />
+        <Pagination Current="@(page + 1)" PageSize="@PageSize" Total="@total" ShowSizeChanger="false" Responsive="true" ShowLessItems="true" OnChange="ChangePage" />
     </div>
 }
 
@@ -137,7 +136,8 @@ else
     private bool loading = true;
     private bool refreshing;
     private bool loadError;
-    private bool _errorNotified;
+    private int loadVersion;
+    private string? displayedQuery;
     private int total;
     private int page;
     private const int PageSize = 100;
@@ -176,10 +176,12 @@ else
                 return;
             }
 
+            var nearTop = page == 0 && await IsNearTopAsync();
+            if (!autoRefresh) return;
             var matching = batch.Where(MatchesFilter).ToList();
             if (matching.Count == 0) return;
 
-            if (page == 0 && !loading && await IsNearTopAsync())
+            if (nearTop && page == 0 && !refreshing && !loadError)
             {
                 PrependRows(matching);
             }
@@ -252,24 +254,20 @@ else
     {
         if (logs is null) return;
 
-        var seen = logs.Select(RowId).ToHashSet(StringComparer.Ordinal);
-        var fresh = matching
-            .OrderByDescending(l => l.Timestamp)
-            .Select(ToCallLog)
-            .Where(l => seen.Add(RowId(l)))
-            .ToList();
-        if (fresh.Count == 0) return;
-
-        logs.InsertRange(0, fresh);
-        if (logs.Count > PageSize) logs.RemoveRange(PageSize, logs.Count - PageSize);
-        total += fresh.Count;
+        var incoming = matching.Select(ToCallLog).DistinctBy(l => l.id).ToList();
+        var existing = logs.Select(l => l.id).ToHashSet();
+        total += incoming.Count(l => !existing.Contains(l.id));
+        logs = incoming.Concat(logs).DistinctBy(l => l.id)
+            .OrderByDescending(l => l.timestamp)
+            .ThenByDescending(l => l.id).Take(PageSize).ToList();
         pendingNew = 0;
         StateHasChanged();
     }
 
     private static CallLog ToCallLog(NewLogItem l) => new()
     {
-        timestamp = l.Timestamp.ToString("yyyy-MM-ddTHH:mm:ss"),
+        id = l.Id,
+        timestamp = l.Timestamp,
         model = l.Model,
         upstreamModel = l.UpstreamModel,
         service = l.Service,
@@ -359,54 +357,44 @@ else
         });
     }
 
-    private static string RowId(CallLog l) => $"{l.timestamp}|{l.model}|{l.latencyMs}|{l.totalTokens}";
-
-
     private async Task ChangePage(PaginationEventArgs args)
     {
         page = Math.Clamp(args.Page - 1, 0, TotalPages - 1);
         pendingNew = 0;
         await LoadAsync();
+        await Js.InvokeVoidAsync("egScrollToTop");
     }
 
     private async Task LoadAsync()
     {
-        // The skeleton is for the first paint only. Later loads (event-driven
-        // or manual) swap the data in place so the table never blanks out.
-        var firstLoad = logs is null;
-        if (firstLoad)
-        {
-            loading = true;
-        }
+        var version = ++loadVersion;
         refreshing = true;
         loadError = false;
         var qs = $"?hours={filter.Hours}&limit={PageSize}&offset={page * PageSize}&model={Uri.EscapeDataString(filter.Model)}" +
                  $"&service={Uri.EscapeDataString(filter.Service)}&provider={Uri.EscapeDataString(filter.Provider)}" +
                  $"&status={filter.Status}&q={Uri.EscapeDataString(filter.Keyword)}";
+        loading = displayedQuery != qs;
         try
         {
             var result = await Http.GetFromJsonAsync<CallLogPage>("/admin/call-logs" + qs);
-            logs = result?.items ?? new();
-            total = result?.total ?? 0;
-            _errorNotified = false;
+            if (version != loadVersion) return;
+            logs = result?.items ?? throw new InvalidDataException();
+            total = result.total;
+            displayedQuery = qs;
+            if (page >= TotalPages)
+            {
+                page = TotalPages - 1;
+                await LoadAsync();
+                return;
+            }
         }
         catch
         {
-            // Distinguish "endpoint failed" from "genuinely no data" — silently
-            // showing 暂无数据 on errors hides real outages from the operator.
-            // A refresh failure keeps the rows already on screen; only the first
-            // load has nothing to show, so only it becomes an error state.
-            if (firstLoad)
-            {
-                logs = new();
-                total = 0;
-                loadError = true;
-            }
-            else if (!_errorNotified)
-            {
-                _errorNotified = true;   // one toast per outage, not one per event
-                Toasts.Error("日志刷新失败，当前显示最近一次成功的数据。");
-            }
+            if (version != loadVersion) return;
+            displayedQuery = null;
+            logs = null;
+            total = 0;
+            loadError = true;
         }
         loading = false;
         refreshing = false;
@@ -423,7 +411,8 @@ else
 
     private class CallLog
     {
-        public string? timestamp { get; set; }
+        public long id { get; set; }
+        public DateTime timestamp { get; set; }
         public string? model { get; set; }
         public string? upstreamModel { get; set; }
         public string? service { get; set; }

@@ -7,6 +7,13 @@
 
 <PageTitle>模型定价</PageTitle>
 
+@if (loadFailed)
+{
+    <h1 class="eg-title">模型定价</h1>
+    <LoadFailure Message="数据加载失败，请检查服务状态后重试。" Retry="LoadAsync" />
+    return;
+}
+
 <div class="eg-pagehead">
     <div>
         <h1 class="eg-title">模型定价</h1>
@@ -390,6 +397,7 @@ else
 }
 
 @code {
+    private bool loadFailed;
     private static bool UsesCatalog(PricingRow m) =>
         m.InputPricePer1M == 0 &&
         m.OutputPricePer1M == 0 &&
@@ -474,10 +482,20 @@ else
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
+    private int loadVersion;
     private async Task LoadAsync()
     {
-        try { catalog = await Http.GetFromJsonAsync<List<ModelPriceEntity>>("/admin/pricing-catalog"); } catch { catalog = new(); }
-        try { models = await Http.GetFromJsonAsync<List<PricingRow>>("/admin/models"); } catch { models = new(); }
+        var version = ++loadVersion;
+        try
+        {
+            var nextCatalog = await Http.GetFromJsonAsync<List<ModelPriceEntity>>("/admin/pricing-catalog") ?? throw new InvalidDataException();
+            var nextModels = await Http.GetFromJsonAsync<List<PricingRow>>("/admin/models") ?? throw new InvalidDataException();
+            if (version != loadVersion) return;
+            catalog = nextCatalog;
+            models = nextModels;
+            loadFailed = false;
+        }
+        catch { if (version == loadVersion) loadFailed = true; }
     }
 
     private string FormatWithCny(decimal price, string? currency)

@@ -1,0 +1,20 @@
+@using AntDesign
+
+<div class="d-flex gap-2 align-items-center flex-wrap my-3" role="alert">
+    <Alert Type="AlertType.Error" Message="@Message" ShowIcon="true" />
+    <Button Loading="@retrying" OnClick="RetryAsync">重试</Button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Message { get; set; } = "";
+    [Parameter, EditorRequired] public EventCallback Retry { get; set; }
+    private bool retrying;
+
+    private async Task RetryAsync()
+    {
+        if (retrying) return;
+        retrying = true;
+        try { await Retry.InvokeAsync(); }
+        finally { retrying = false; }
+    }
+}

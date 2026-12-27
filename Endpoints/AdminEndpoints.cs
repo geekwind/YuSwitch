@@ -838,7 +838,7 @@ public static class AdminEndpoints
     private static async Task<IResult> GetUserCredits(
         int id,
         [FromServices] IDbContextFactory<AppDbContext> dbf,
-        CancellationToken ct)
+        CancellationToken ct, int limit = 100, int offset = 0)
     {
         await using var db = await dbf.CreateDbContextAsync(ct);
         var user = await db.Users.AsNoTracking()
@@ -847,10 +847,10 @@ public static class AdminEndpoints
             .SingleOrDefaultAsync(ct);
         if (user is null) return Results.NotFound();
 
-        var rawEntries = await db.CreditLedger.AsNoTracking()
-            .Where(x => x.UserId == id)
-            .OrderByDescending(x => x.Id)
-            .Take(100)
+        var ledger = db.CreditLedger.AsNoTracking().Where(x => x.UserId == id);
+        var total = await ledger.CountAsync(ct);
+        var rawEntries = await ledger.OrderByDescending(x => x.Id)
+            .Skip(Math.Max(0, offset)).Take(Math.Clamp(limit, 1, 100))
             .ToListAsync(ct);
         var entries = rawEntries.Select(x => new
         {
@@ -862,7 +862,7 @@ public static class AdminEndpoints
             x.Note,
             CreatedAt = DateTime.SpecifyKind(x.CreatedAt, DateTimeKind.Utc),
         });
-        return Results.Json(new { user, entries }, AdminJsonOpts);
+        return Results.Json(new { user, total, entries }, AdminJsonOpts);
     }
 
     private static async Task<IResult> AdjustUserCredits(
@@ -1388,7 +1388,7 @@ public static class AdminEndpoints
             qr = qr.Where(l => l.Model.Contains(q) || l.UpstreamModel.Contains(q)
                 || l.ServiceName.Contains(q) || l.PromptPreview.Contains(q) || l.ResponsePreview.Contains(q));
         var total = await qr.CountAsync(ct);
-        var logs = await qr.OrderByDescending(l => l.Timestamp).Skip(off).Take(lim).ToListAsync(ct);
+        var logs = await qr.OrderByDescending(l => l.Timestamp).ThenByDescending(l => l.Id).Skip(off).Take(lim).ToListAsync(ct);
         return Results.Json(new
         {
             total,
@@ -1396,6 +1396,7 @@ public static class AdminEndpoints
             limit = lim,
             items = logs.Select(l => new
             {
+                id = l.Id,
                 timestamp = DateTime.SpecifyKind(l.Timestamp, DateTimeKind.Local),
                 model = l.Model,
                 upstreamModel = l.UpstreamModel,

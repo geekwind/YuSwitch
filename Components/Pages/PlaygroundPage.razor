@@ -6,6 +6,13 @@
 
 <PageTitle>接口测试</PageTitle>
 
+@if (loadFailed)
+{
+    <h1 class="eg-title">接口测试</h1>
+    <LoadFailure Message="数据加载失败，请检查服务状态后重试。" Retry="LoadAsync" />
+    return;
+}
+
 <div class="eg-pagehead">
     <div>
         <h1 class="eg-title">接口测试</h1>
@@ -161,6 +168,7 @@
 </div>
 
 @code {
+    private bool loadFailed;
     private string apiKey = "";
     private string model = "";
     private string protocol = "openai";
@@ -207,21 +215,21 @@
     /// <summary>一个可路由的模型名（ModelName 或别名）+ 能力标记。</summary>
     private sealed record ModelOption(string Name, bool Vision);
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
     {
         try
         {
             keys = (await Http.GetFromJsonAsync<List<ApiKeyDto>>("/admin/apikeys"))
-                       ?.Where(k => k.Enabled).ToList() ?? new();
-            var services = await Http.GetFromJsonAsync<List<ServiceDto>>("/admin/services") ?? new();
+                       ?.Where(k => k.Enabled).ToList() ?? throw new InvalidDataException();
+            var services = await Http.GetFromJsonAsync<List<ServiceDto>>("/admin/services") ?? throw new InvalidDataException();
             allModels = BuildModelOptions(services);
             if (keys.Count > 0)
                 ApplyKey(keys[0]);
+            loadFailed = false;
         }
-        catch
-        {
-            // 管理 API 读不到时保持空列表，下拉显示空态提示；发送会自然报错。
-        }
+        catch { loadFailed = true; }
     }
 
     /// <summary>启用服务 × 启用模型 → 可路由名称（ModelName + 每个别名），去重保序。</summary>
