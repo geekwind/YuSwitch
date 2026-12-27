@@ -70,6 +70,7 @@ public class BillingIdempotencyEntity
     public int ApiKeyId { get; set; }
     public string IdempotencyKey { get; set; } = "";
     public string RequestHash { get; set; } = "";
+    public string? PendingOwner { get; set; }
     public string Status { get; set; } = "pending"; // pending | charged | failed
     public long Cost { get; set; }
     public string TraceRequestId { get; set; } = "";

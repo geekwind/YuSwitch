@@ -513,6 +513,114 @@ public class RuntimeAndProviderTests
         Assert.Equal(BillingPrecision.ToAtomicCny(89m), (await verify.Users.SingleAsync()).Balance);
     }
 
+    [Theory]
+    [InlineData(false, "{\"error\":{\"message\":\"failed\"}}", 502)]
+    [InlineData(true, "data: {\"error\":{\"message\":\"failed\"}}\n\ndata: [DONE]\n\n", 502)]
+    [InlineData(true, "data: [DONE]\n\n", 502)]
+    [InlineData(true, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n", 200)]
+    public async Task FailedCompletionsDoNotChargeEvenWhenUpstreamSays200(bool stream, string raw, int status)
+    {
+        await using var dbf = new FileSqliteTestFactory();
+        var config = await SeedGatewayAsync(dbf);
+        var key = config.Snapshot.ApiKeys.Single();
+        var settings = new AppSettingsService(dbf);
+        var factory = new CountingHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(raw, Encoding.UTF8, stream ? "text/event-stream" : "application/json")
+        });
+        using (var usage = new UsageService(dbf, NullLogger<UsageService>.Instance, settings))
+        {
+            var billing = new BillingService(dbf, usage, config);
+            var gw = new GatewayService(CreateOpenAiRegistry(factory), config, usage, settings,
+                new WebSearchService(factory, settings, NullLogger<WebSearchService>.Instance), NullLogger<GatewayService>.Instance);
+            var body = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                model = "m", stream, messages = new[] { new { role = "user", content = "test" } }
+            });
+            var result = await InvokeOpenAiChatAsync(gw, config, billing, key, body, idempotencyKey: "err");
+            Assert.Equal(status, result.StatusCode);
+            Assert.DoesNotContain("[DONE]", result.Body);
+            if (status == 200) Assert.Contains("error", result.Body);
+        }
+        await using var verify = dbf.CreateDbContext();
+        Assert.Empty(await verify.CreditLedger.ToListAsync());
+        Assert.Equal("failed", (await verify.IdempotencyRecords.SingleAsync()).Status);
+        Assert.False((await verify.UsageLogs.SingleAsync()).Success);
+    }
+
+    [Fact]
+    public async Task RejectedStreamEndsInErrorWithoutCompletionOrDebit()
+    {
+        await using var dbf = new FileSqliteTestFactory();
+        var config = await SeedGatewayAsync(dbf);
+        var key = config.Snapshot.ApiKeys.Single();
+        var settings = new AppSettingsService(dbf);
+        const string raw = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000}}\n\ndata: [DONE]\n\n";
+        var factory = new CountingHttpClientFactory(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(raw, Encoding.UTF8, "text/event-stream")
+        });
+        using var usage = new UsageService(dbf, NullLogger<UsageService>.Instance, settings);
+        var billing = new BillingService(dbf, usage, config);
+        var gw = new GatewayService(CreateOpenAiRegistry(factory), config, usage, settings,
+            new WebSearchService(factory, settings, NullLogger<WebSearchService>.Instance), NullLogger<GatewayService>.Instance);
+        const string body = "{\"model\":\"m\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"test\"}]}";
+        var result = await InvokeOpenAiChatAsync(gw, config, billing, key, body, idempotencyKey: "over");
+        Assert.Contains("insufficient_quota", result.Body);
+        Assert.DoesNotContain("[DONE]", result.Body);
+        await using var verify = dbf.CreateDbContext();
+        Assert.Empty(await verify.CreditLedger.ToListAsync());
+        Assert.Equal(0, (await verify.UsageLogs.SingleAsync()).Cost);
+        Assert.Equal(0, (await verify.Users.SingleAsync()).TotalSpent);
+    }
+
+    [Fact]
+    public async Task ZeroUsageAndFailedRetryLogCorrectly()
+    {
+        await using var dbf = new FileSqliteTestFactory();
+        var config = await SeedGatewayAsync(dbf);
+        var key = config.Snapshot.ApiKeys.Single();
+        var settings = new AppSettingsService(dbf);
+        var fail = true;
+        const string reply = "{\"choices\":[{\"message\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0,\"total_tokens\":0}}";
+        var factory = new CountingHttpClientFactory(_ => new HttpResponseMessage(fail ? HttpStatusCode.BadRequest : HttpStatusCode.OK)
+        {
+            Content = new StringContent(fail ? "{\"error\":\"invalid\"}" : reply, Encoding.UTF8, "application/json")
+        });
+        using (var usage = new UsageService(dbf, NullLogger<UsageService>.Instance, settings))
+        {
+            var billing = new BillingService(dbf, usage, config);
+            var gw = new GatewayService(CreateOpenAiRegistry(factory), config, usage, settings,
+                new WebSearchService(factory, settings, NullLogger<WebSearchService>.Instance), NullLogger<GatewayService>.Instance);
+            const string body = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"test\"}]}";
+            Assert.Equal(400, (await InvokeOpenAiChatAsync(gw, config, billing, key, body, "a", "retry")).StatusCode);
+            fail = false;
+            Assert.Equal(200, (await InvokeOpenAiChatAsync(gw, config, billing, key, body, "b", "retry")).StatusCode);
+            Assert.Equal(200, (await InvokeOpenAiChatAsync(gw, config, billing, key, body, "c", "retry")).StatusCode);
+        }
+        Assert.Equal(2, factory.CallCount);
+        await using var verify = dbf.CreateDbContext();
+        var logs = await verify.UsageLogs.ToListAsync();
+        Assert.Equal(2, logs.Count);
+        Assert.Contains(logs, l => l.RequestId == "a" && !l.Success && l.Cost == 0);
+        var paid = Assert.Single(logs, l => l.RequestId == "b" && l.Success && l.Cost > 0);
+        Assert.Equal(-paid.Cost, (await verify.CreditLedger.SingleAsync()).AmountCents);
+    }
+
+    private static async Task<ConfigService> SeedGatewayAsync(IDbContextFactory<YuSwitch.Data.AppDbContext> dbf)
+    {
+        await using var db = dbf.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        db.Users.Add(new UserEntity { Id = 1, Email = "qa@example.invalid", Balance = BillingPrecision.ToAtomicCny(100m) });
+        db.ApiKeys.Add(new ApiKeyEntity { Name = "k", KeyValue = "sk-test", UserId = 1 });
+        db.Services.Add(new ServiceEntity { Id = 1, Name = "svc", ProviderType = "openai", ServerUrl = "https://example.invalid/v1" });
+        db.Models.Add(new ModelEntity { ServiceId = 1, ModelName = "m", InputPricePer1M = 1_000_000, Currency = "CNY" });
+        await db.SaveChangesAsync();
+        var config = new ConfigService(dbf);
+        await config.ReloadAsync();
+        return config;
+    }
+
     private static YuSwitch.Providers.ProviderRegistry CreateOpenAiRegistry(IHttpClientFactory factory)
     {
         var registry = new YuSwitch.Providers.ProviderRegistry(new ServiceCollection().BuildServiceProvider());

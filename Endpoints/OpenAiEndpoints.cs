@@ -67,13 +67,11 @@ public static class OpenAiEndpoints
 
         if (!CheckModelPermission(ctx, config, req.Model))
             return Error(403, "model not allowed for this api key", "invalid_request_error");
-        var preflight = await billing.PreflightAsync(key, ct);
-        if (!preflight.Allowed) return Error(402, preflight.Error ?? "insufficient balance", "insufficient_quota");
-
         var idem = BillingService.CreateContext(ctx.Request, "POST /v1/chat/completions", rawBody);
         ctx.Response.Headers["X-Request-Id"] = idem.TraceRequestId;
-        var decision = await billing.BeginRequestAsync(
-            key, idem.BillingId, idem.IsClientIdempotencyKey, idem.RequestHash, idem.TraceRequestId, ct);
+        var decision = await billing.PrepareRequestAsync(key, idem, ct);
+        if (decision.Kind == "denied")
+            return Error(402, decision.ErrorMessage ?? "insufficient balance", "insufficient_quota");
         if (decision.Kind == "conflict")
             return Error(409, decision.ErrorMessage ?? "idempotency conflict", "idempotency_conflict");
         if (decision.Kind == "replay")
@@ -121,15 +119,15 @@ public static class OpenAiEndpoints
             if (key?.UserId is not null)
             {
                 var msg = resp.Choices.FirstOrDefault()?.Message;
-                var billUsage = resp.Usage ?? BillingService.EstimateChatUsage(req, msg?.Content, msg?.ReasoningContent);
+                var billUsage = BillingService.ReportedUsage(resp.Usage) ?? BillingService.EstimateChatUsage(req, msg?.Content, msg?.ReasoningContent);
                 var charge = await billing.ChargeAsync(
                     key, req.ClientModel, billUsage, config,
                     idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
                     responseJson, "application/json", 200, req.LastUsageLog, CancellationToken.None);
                 if (!charge.Charged && charge.Status == "conflict")
                     return Error(409, "idempotency key already used with different request content", "idempotency_conflict");
-                if (!charge.Charged && charge.Status == "insufficient_balance")
-                    return Error(402, "insufficient balance", "insufficient_quota");
+                if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } denial)
+                    return Error(402, denial, "insufficient_quota");
             }
             // No model-alias rewrite happened → forward the upstream JSON bytes
             // verbatim (zero re-serialization, unknown fields preserved).
@@ -200,7 +198,6 @@ public static class OpenAiEndpoints
             return Error(500, ex.Message, "server_error");
         }
 
-        await SseWriter.StartSseAsync(ctx.Response);
         Usage? finalUsage = first?.Usage;
         var streamedText = new StringBuilder();
         var streamedReasoning = new StringBuilder();
@@ -218,6 +215,7 @@ public static class OpenAiEndpoints
         CollectText(first);
         try
         {
+            await SseWriter.StartSseAsync(ctx.Response);
             if (first is not null)
                 await SseWriter.WriteChunkAsync(ctx.Response, first, ct);
             while (await iter.MoveNextAsync())
@@ -226,15 +224,20 @@ public static class OpenAiEndpoints
                 CollectText(iter.Current);
                 await SseWriter.WriteChunkAsync(ctx.Response, iter.Current, ct);
             }
-            await SseWriter.WriteDoneAsync(ctx.Response, ct);
             if (key?.UserId is not null)
             {
-                var billUsage = finalUsage ?? BillingService.EstimateChatUsage(req, streamedText.ToString(), streamedReasoning.ToString());
-                await billing.ChargeAsync(
+                var billUsage = BillingService.ReportedUsage(finalUsage) ?? BillingService.EstimateChatUsage(req, streamedText.ToString(), streamedReasoning.ToString());
+                var charge = await billing.ChargeAsync(
                     key, req.ClientModel, billUsage, config,
                     idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
                     telemetry: req.LastUsageLog, ct: CancellationToken.None);
+                if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } message)
+                {
+                    await SseWriter.WriteErrorSafeAsync(ctx.Response, new StreamError("insufficient_quota", message), ct);
+                    return Results.Empty;
+                }
             }
+            await SseWriter.WriteDoneAsync(ctx.Response, ct);
             return Results.Empty;
         }
         catch (UpstreamException ex)
@@ -426,13 +429,11 @@ public static class OpenAiEndpoints
 
         var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
         var key = ctx.Items["ApiKeyEntity"] as ApiKeyEntity;
-        var preflight = await billing.PreflightAsync(key, ct);
-        if (!preflight.Allowed) return Error(402, preflight.Error ?? "insufficient balance", "insufficient_quota");
-
         var idem = BillingService.CreateContext(ctx.Request, "POST /v1/embeddings", rawBody);
         ctx.Response.Headers["X-Request-Id"] = idem.TraceRequestId;
-        var decision = await billing.BeginRequestAsync(
-            key, idem.BillingId, idem.IsClientIdempotencyKey, idem.RequestHash, idem.TraceRequestId, ct);
+        var decision = await billing.PrepareRequestAsync(key, idem, ct);
+        if (decision.Kind == "denied")
+            return Error(402, decision.ErrorMessage ?? "insufficient balance", "insufficient_quota");
         if (decision.Kind == "conflict")
             return Error(409, decision.ErrorMessage ?? "idempotency conflict", "idempotency_conflict");
         if (decision.Kind == "replay")
@@ -461,7 +462,7 @@ public static class OpenAiEndpoints
                 : JsonSerializer.Serialize(resp, JsonOpts);
             if (key?.UserId is not null)
             {
-                var billUsage = resp.Usage ?? (req.TokenInputCount > 0
+                var billUsage = BillingService.ReportedUsage(resp.Usage) ?? (req.TokenInputCount > 0
                     ? new Usage { PromptTokens = req.TokenInputCount, TotalTokens = req.TokenInputCount }
                     : BillingService.EstimateEmbeddingUsage(req));
                 var charge = await billing.ChargeAsync(
@@ -470,8 +471,8 @@ public static class OpenAiEndpoints
                     responseJson, "application/json", 200, req.LastUsageLog, CancellationToken.None);
                 if (!charge.Charged && charge.Status == "conflict")
                     return Error(409, "idempotency key already used with different request content", "idempotency_conflict");
-                if (!charge.Charged && charge.Status == "insufficient_balance")
-                    return Error(402, "insufficient balance", "insufficient_quota");
+                if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } denial)
+                    return Error(402, denial, "insufficient_quota");
             }
             if (resp.RawPayload is { Length: > 0 })
                 return Results.Bytes(resp.RawPayload, "application/json");

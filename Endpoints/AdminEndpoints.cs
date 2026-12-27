@@ -1598,8 +1598,7 @@ public static class AdminEndpoints
                     return Results.Json(new { ok = false, error = "无法确定应用程序集路径以重启。" }, AdminJsonOpts);
                 psi.ArgumentList.Add(dll);
             }
-            psi.ArgumentList.Add("--restart-of");
-            psi.ArgumentList.Add(Environment.ProcessId.ToString());
+            foreach (var arg in YuSwitch.Services.UpdateService.RestartArgs()) psi.ArgumentList.Add(arg);
             Process.Start(psi);
         }
         catch (Exception ex)
@@ -1607,17 +1606,7 @@ public static class AdminEndpoints
             return Results.Json(new { ok = false, error = "拉起新进程失败：" + ex.Message }, AdminJsonOpts);
         }
 
-        // Fire-and-forget: let the HTTP response flush, then stop the host and
-        // force-exit. StopApplication alone won't end the WinForms message pump
-        // in desktop mode, so Environment.Exit guarantees the old process dies
-        // (releasing the port/mutex the new process is waiting on).
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(800);
-            try { life.StopApplication(); } catch { /* best effort */ }
-            await Task.Delay(300);
-            Environment.Exit(0);
-        });
+        ScheduleShutdown(life);
 
         return Results.Json(new { ok = true, message = "正在重启，请稍候…" }, AdminJsonOpts);
     }
@@ -1642,18 +1631,24 @@ public static class AdminEndpoints
         if (!ok)
             return Results.Json(new { ok = false, error }, AdminJsonOpts);
 
-        // Mirrors RestartApplication: flush the response, then stop the host
-        // and force-exit so the old process dies and the swapped-in binary
-        // takes over the port/mutex.
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(800);
-            try { life.StopApplication(); } catch { /* best effort */ }
-            await Task.Delay(300);
-            Environment.Exit(0);
-        });
+        ScheduleShutdown(life);
 
         return Results.Json(new { ok = true, message = "更新已下载并校验，正在重启到新版本…" }, AdminJsonOpts);
+    }
+
+    private static void ScheduleShutdown(IHostApplicationLifetime life)
+    {
+        _ = Task.Run(async () =>
+        {
+            // Flush the admin response and let Kestrel drain accepted calls,
+            // including the SQLite transaction after the last streamed chunk.
+            await Task.Delay(800);
+            life.StopApplication();
+            // The replacement waits 30s for us. A hung shell must not hold the
+            // listener indefinitely. A healthy host exits before this fallback.
+            await Task.Delay(TimeSpan.FromSeconds(25));
+            Environment.Exit(0);
+        });
     }
 
     private static async Task<IResult> DiscoverModels(

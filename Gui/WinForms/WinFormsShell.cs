@@ -109,6 +109,14 @@ public sealed class WinFormsShell : IShell
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using var form = new MainForm(port);
+            // The restart endpoint stops the host, not the WinForms message loop.
+            // Marshal actual exit (not hide-to-tray) onto this STA.
+            _ = form.Handle;
+            using var shutdown = app.Lifetime.ApplicationStopping.Register(() =>
+            {
+                if (!form.IsDisposed && form.IsHandleCreated)
+                    form.BeginInvoke(form.RequestExit);
+            });
             Application.Run(form);
         })
         {

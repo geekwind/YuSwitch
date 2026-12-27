@@ -110,7 +110,7 @@ public class ApiKeyLimiter
                 await using (var db = await _dbf.CreateDbContextAsync(ct))
                 {
                     used = await db.UsageLogs.AsNoTracking()
-                        .CountAsync(l => l.ApiKeyName == key.Name && l.Timestamp >= midnight, ct);
+                        .CountAsync(l => (l.ApiKeyId == key.Id || (l.ApiKeyId == null && l.ApiKeyName == key.Name)) && l.Timestamp >= midnight, ct);
                 }
                 lock (st.Lock)
                 {
@@ -166,7 +166,15 @@ public class ApiKeyLimiter
 
         // Passed everything — count this request against the daily quota.
         if (key.DailyQuota > 0)
-            lock (st.Lock) st.DailyCount++;
+        {
+            lock (st.Lock)
+            {
+                // Another request may have taken the last slot during the rate checks.
+                if (st.DailyCount >= key.DailyQuota)
+                    return LimitResult.Deny(429, $"daily quota exceeded ({key.DailyQuota} requests/day)");
+                st.DailyCount++;
+            }
+        }
 
         return LimitResult.Ok;
     }

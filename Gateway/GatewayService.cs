@@ -223,12 +223,13 @@ public class GatewayService
             var lim = svc.GetLimit();
             // Acquire the in-flight/concurrency/rate slot for this attempt. If the
             // service just hit its cap between selection and now, skip to the next
-            // candidate rather than queue. Exit() releases it in the finally below.
+            // candidate rather than queue. Scope the lease around provider setup too.
             if (!st.TryEnter(lim, out var lease)) { capacitySkipped++; continue; }
+            using var slot = lease;
 
             var provider = _registry.Create(svc);
             ApplyRedirect(req, svc, model);
-            _log.LogInformation("ChatAsync dispatch: model={Model} session={Session} -> service={Svc} upstream={Up} (pri={Pri} w={W})",
+            _log.LogDebug("ChatAsync dispatch: model={Model} session={Session} -> service={Svc} upstream={Up} (pri={Pri} w={W})",
                 req.ClientModel, req.SessionId ?? "-", svc.Name, req.Model, svc.Priority, svc.Weight);
             var sw = StopwatchStart();
             // The upstream HttpClient has NO timeout of its own, so the gateway
@@ -260,7 +261,7 @@ public class GatewayService
                 }
                 else
                 {
-                    _usage.Record(logEntry);
+                    await _usage.RecordAsync(logEntry);
                 }
                 // Notify service state change (breaker closed)
                 _notifications?.Broadcast("service-state", new() { Service = svc.Name });
@@ -274,13 +275,16 @@ public class GatewayService
                 // failover with an already-dead token; just surface the cancellation.
                 // (effCt-only cancellation = our per-service timeout → still Hard.)
                 if (ex is OperationCanceledException && ct.IsCancellationRequested)
+                {
+                    await _usage.RecordAsync(BuildLog(svc, model, req, apiKeyName, null, sw, false, 499, "client disconnected"));
                     throw;
+                }
                 lastErr = ex;
                 // Adaptive feedback: hard failures trip the breaker; 429 de-weights.
                 var kind = Classify(ex);
                 ApplyToBreaker(st, kind, ReadLbConfig());
                 _log.LogWarning(ex, "provider {Type} failed for {Model} ({Kind})", svc.ProviderType, req.Model, kind);
-                _usage.Record(BuildLog(svc, model, req, apiKeyName, null, sw, false, ex is UpstreamException ue ? (int)ue.StatusCode : 500, ex.Message));
+                await _usage.RecordAsync(BuildLog(svc, model, req, apiKeyName, null, sw, false, ex is UpstreamException ue ? (int)ue.StatusCode : 500, ex.Message));
                 RecordTrace(req.ClientModel.Length > 0 ? req.ClientModel : req.Model, req.SessionId, svc.Name, svc.Priority, svc.Weight, false);
                 // Notify service state change (breaker may have opened)
                 _notifications?.Broadcast("service-state", new() { Service = svc.Name });
@@ -292,10 +296,6 @@ public class GatewayService
                 if (kind == FailureKind.CallerError)
                     throw;
                 // otherwise continue to next candidate (failover)
-            }
-            finally
-            {
-                lease!.Dispose();   // always release the exact lease acquired above
             }
         }
         // lastErr == null with candidates present means every candidate refused
@@ -409,8 +409,6 @@ public class GatewayService
             // Skip (don't queue) a service that hit its cap between selection and now.
             if (!st.TryEnter(lim, out var lease)) { capacitySkipped++; continue; }
 
-            var provider = _registry.Create(svc);
-            ApplyRedirect(req, svc, model);
             // The upstream HttpClient has no timeout of its own; this bounds the
             // wait for the FIRST chunk (per-service TimeoutSeconds, else the
             // global default). NOT 'using': on success the source is promoted to
@@ -419,12 +417,18 @@ public class GatewayService
             var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             attemptCts.CancelAfter(TimeSpan.FromSeconds(effTimeoutS));
             var effCt = attemptCts.Token;
-            iter = provider.StreamAsync(req, effCt).GetAsyncEnumerator(effCt);
+            Task<bool>? firstRead = null;
             try
             {
+                var provider = _registry.Create(svc);
+                ApplyRedirect(req, svc, model);
+                iter = provider.StreamAsync(req, effCt).GetAsyncEnumerator(effCt);
                 // WaitAsync(effCt) lets the linked timeout cancel the first-chunk
                 // wait even if the provider doesn't poll ct promptly.
-                firstChunk = await iter.MoveNextAsync().AsTask().WaitAsync(effCt) ? iter.Current : null;
+                firstRead = iter.MoveNextAsync().AsTask();
+                if (!await firstRead.WaitAsync(effCt))
+                    throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, "empty upstream stream");
+                firstChunk = iter.Current;
                 activeSvc = svc;
                 activeModel = model;
                 activeState = st;
@@ -449,27 +453,23 @@ public class GatewayService
                 // cancellation without breaker credit or failover (every remaining
                 // candidate would instantly "fail" on the same dead token).
                 // (effCt-only cancellation = our first-chunk timeout → still Hard.)
+                lease!.Dispose();
+                await ReleaseStreamAsync(iter, attemptCts, firstRead);
+                iter = null;
                 if (ex is OperationCanceledException && ct.IsCancellationRequested)
                 {
-                    lease!.Dispose();
-                    attemptCts.Dispose();
-                    await iter.DisposeAsync();
-                    iter = null;
+                    await _usage.RecordAsync(BuildLog(svc, model, req, apiKeyName, null, sw, false, 499, "client disconnected"));
                     throw;
                 }
                 lastErr = ex;
                 var kind = Classify(ex);
                 ApplyToBreaker(st, kind, lb);
-                lease!.Dispose();                                  // release the exact failed-attempt lease
                 _log.LogWarning(ex, "stream provider {Type} failed pre-stream for {Model} ({Kind})", svc.ProviderType, req.Model, kind);
                 // Notify service state change (breaker may have opened)
                 _notifications?.Broadcast("service-state", new() { Service = svc.Name });
-                _usage.Record(BuildLog(svc, model, req, apiKeyName, null, sw, false,
+                await _usage.RecordAsync(BuildLog(svc, model, req, apiKeyName, null, sw, false,
                     ex is UpstreamException ue ? (int)ue.StatusCode : 500, ex.Message));
                 RecordTrace(req.ClientModel.Length > 0 ? req.ClientModel : req.Model, req.SessionId, svc.Name, svc.Priority, svc.Weight, false);
-                attemptCts.Dispose();
-                await iter.DisposeAsync();
-                iter = null;
                 // A caller error (400/422/... — NOT 401/403) is the client's
                 // problem — don't replay it against the remaining upstreams.
                 // 401/403 are AuthError and fall through to failover.
@@ -495,6 +495,8 @@ public class GatewayService
         var respPreview = new System.Text.StringBuilder(256);
         var reasoningPreview = new System.Text.StringBuilder(256);
         var idleTimeout = TimeSpan.FromSeconds(_settings.StreamIdleTimeoutS);
+        Task<bool>? moveTask = null;
+        var terminated = false;
         try
         {
             if (firstChunk is not null)
@@ -505,7 +507,7 @@ public class GatewayService
             }
             while (true)
             {
-                var moveTask = iter.MoveNextAsync().AsTask();
+                moveTask = iter.MoveNextAsync().AsTask();
                 bool hasNext;
                 try
                 {
@@ -523,7 +525,6 @@ public class GatewayService
                         // provider's pending read unblocks and the enumerator can
                         // unwind in the finally below.
                         if (liveCts is not null) await liveCts.CancelAsync();
-                        try { await moveTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { /* cancelled read */ }
                         failure = new UpstreamIdleTimeoutException(_settings.StreamIdleTimeoutS);
                     }
                     // Bytes are already on the wire so failover is impossible, but
@@ -531,15 +532,16 @@ public class GatewayService
                     // breaker and the call log before the endpoint emits an SSE
                     // error event. (yield can't sit in a try-with-catch — that's
                     // why this catch wraps only MoveNextAsync, never a yield.)
+                    terminated = true;
                     ApplyToBreaker(activeState, Classify(failure), lb);
                     // Notify service state change (breaker may have opened) —
                     // same signal the pre-stream failure path emits.
                     _notifications?.Broadcast("service-state", new() { Service = activeSvc.Name });
-                    _usage.Record(BuildLog(activeSvc, activeModel!, req, apiKeyName, usage, sw, false,
+                    await _usage.RecordAsync(BuildLog(activeSvc, activeModel!, req, apiKeyName, usage, sw, false,
                         failure is UpstreamException ue ? (int)ue.StatusCode : 500, failure.Message, ttftMs: ttft));
                     throw failure;
                 }
-                if (!hasNext) break;
+                if (!hasNext) { terminated = true; break; }
                 var chunk = iter.Current;
                 if (chunk.Usage is { } u2) usage = u2;
                 AccumulatePreview(respPreview, reasoningPreview, chunk);
@@ -549,8 +551,10 @@ public class GatewayService
         finally
         {
             activeLease?.Dispose();      // guaranteed release on every exit path
-            await iter.DisposeAsync();   // guaranteed dispose (was clean-end-only before)
-            liveCts?.Dispose();
+            await ReleaseStreamAsync(iter, liveCts!, moveTask);
+            if (!terminated && ct.IsCancellationRequested)
+                await _usage.RecordAsync(BuildLog(activeSvc, activeModel!, req, apiKeyName, usage, sw,
+                    false, 499, "client disconnected", ttftMs: ttft, responsePreview: respPreview.ToString()));
         }
         // Thinking models may produce only reasoning (content empty) — fall
         // back to the reasoning text so the call log explains the empty body.
@@ -565,8 +569,36 @@ public class GatewayService
         }
         else
         {
-            _usage.Record(streamLog);
+            await _usage.RecordAsync(streamLog);
         }
+    }
+
+    // WaitAsync may signal cancellation before the provider has unwound its
+    // read. Async iterators cannot be disposed concurrently with MoveNextAsync.
+    private async Task ReleaseStreamAsync(IAsyncEnumerator<StreamChunk>? iter, CancellationTokenSource source, Task<bool>? read)
+    {
+        async Task FinishAsync()
+        {
+            using (source)
+            {
+                if (read is { IsCompletedSuccessfully: false })
+                {
+                    try { await read; } catch { /* failure handled by the request */ }
+                }
+                if (iter is not null)
+                {
+                    try { await iter.DisposeAsync(); }
+                    catch (Exception ex) { _log.LogWarning(ex, "Failed to dispose upstream stream"); }
+                }
+            }
+        }
+
+        if (read is { IsCompleted: false })
+        {
+            await source.CancelAsync();
+            _ = FinishAsync();
+        }
+        else await FinishAsync();
     }
 
     private static void AccumulatePreview(System.Text.StringBuilder content,
@@ -762,11 +794,11 @@ public class GatewayService
             var st = _states.Get(svc.Id);
             var lim = svc.GetLimit();
             if (!st.TryEnter(lim, out var lease)) { capacitySkipped++; continue; }
+            using var slot = lease;
 
             var provider = _registry.Create(svc);
             if (provider is not IEmbeddingProvider embedder)
             {
-                lease!.Dispose();
                 continue;
             }
 
@@ -817,7 +849,7 @@ public class GatewayService
                 }
                 else
                 {
-                    _usage.Record(embLog);
+                    await _usage.RecordAsync(embLog);
                 }
                 _notifications?.Broadcast("service-state", new() { Service = svc.Name });
                 return resp;
@@ -825,13 +857,15 @@ public class GatewayService
             catch (Exception ex)
             {
                 // Client cancelled (outer ct) — no breaker credit, no failover.
-                if (ex is OperationCanceledException && ct.IsCancellationRequested)
-                    throw;
+                bool cancelled = ex is OperationCanceledException && ct.IsCancellationRequested;
                 lastErr = ex;
                 var kind = Classify(ex);
-                ApplyToBreaker(st, kind, ReadLbConfig());
-                _log.LogWarning(ex, "embeddings provider {Type} failed for {Model} ({Kind})", svc.ProviderType, req.Model, kind);
-                _usage.Record(new UsageLogEntity
+                if (!cancelled)
+                {
+                    ApplyToBreaker(st, kind, ReadLbConfig());
+                    _log.LogWarning(ex, "embeddings provider {Type} failed for {Model} ({Kind})", svc.ProviderType, req.Model, kind);
+                }
+                await _usage.RecordAsync(new UsageLogEntity
                 {
                     UserId = req.BillingUserId,
                     ApiKeyId = req.BillingApiKeyId,
@@ -845,16 +879,13 @@ public class GatewayService
                     ApiKeyName = apiKeyName,
                     LatencyMs = ElapsedMs(sw),
                     Success = false,
-                    StatusCode = (ex is UpstreamException ue ? (int)ue.StatusCode : 500).ToString(),
+                    StatusCode = cancelled ? "499" : (ex is UpstreamException ue ? (int)ue.StatusCode : 500).ToString(),
+                    BillingStatus = cancelled ? "cancelled" : "unbilled",
                     Error = ex.Message[..Math.Min(ex.Message.Length, 1000)],
                     PromptPreview = Trunc($"[embeddings ×{req.Input.Count}]", 256),
                 });
-                if (kind == FailureKind.CallerError)
+                if (cancelled || kind == FailureKind.CallerError)
                     throw;
-            }
-            finally
-            {
-                lease!.Dispose();
             }
         }
         throw lastErr ?? (capacitySkipped > 0
@@ -927,11 +958,11 @@ public class GatewayService
             var st = _states.Get(svc.Id);
             var lim = svc.GetLimit();
             if (!st.TryEnter(lim, out var lease)) { capacitySkipped++; continue; }
+            using var slot = lease;
 
             var provider = _registry.Create(svc);
             if (provider is not TProvider typedProvider)
             {
-                lease!.Dispose();
                 continue;
             }
 
@@ -972,19 +1003,21 @@ public class GatewayService
                     ResponsePreview = respPreview,
                 };
                 if (ctx.BillingUserId is not null) ctx.LastUsageLog = log;
-                else _usage.Record(log);
+                else await _usage.RecordAsync(log);
                 _notifications?.Broadcast("service-state", new() { Service = svc.Name });
                 return res;
             }
             catch (Exception ex)
             {
-                if (ex is OperationCanceledException && ct.IsCancellationRequested)
-                    throw;
+                bool cancelled = ex is OperationCanceledException && ct.IsCancellationRequested;
                 lastErr = ex;
                 var kind = Classify(ex);
-                ApplyToBreaker(st, kind, ReadLbConfig());
-                _log.LogWarning(ex, "media provider {Type} failed for {Model} ({Kind})", svc.ProviderType, upModel, kind);
-                _usage.Record(new UsageLogEntity
+                if (!cancelled)
+                {
+                    ApplyToBreaker(st, kind, ReadLbConfig());
+                    _log.LogWarning(ex, "media provider {Type} failed for {Model} ({Kind})", svc.ProviderType, upModel, kind);
+                }
+                await _usage.RecordAsync(new UsageLogEntity
                 {
                     UserId = ctx.BillingUserId,
                     ApiKeyId = ctx.BillingApiKeyId,
@@ -998,16 +1031,13 @@ public class GatewayService
                     ApiKeyName = apiKeyName,
                     LatencyMs = ElapsedMs(sw),
                     Success = false,
-                    StatusCode = (ex is UpstreamException ue ? (int)ue.StatusCode : 500).ToString(),
+                    StatusCode = cancelled ? "499" : (ex is UpstreamException ue ? (int)ue.StatusCode : 500).ToString(),
+                    BillingStatus = cancelled ? "cancelled" : "unbilled",
                     Error = ex.Message[..Math.Min(ex.Message.Length, 1000)],
                     PromptPreview = Trunc(ctx.PromptPreview, 256),
                 });
-                if (kind == FailureKind.CallerError)
+                if (cancelled || kind == FailureKind.CallerError)
                     throw;
-            }
-            finally
-            {
-                lease!.Dispose();
             }
         }
         throw lastErr ?? (capacitySkipped > 0
@@ -1113,6 +1143,7 @@ public class GatewayService
         Stream = req.Stream,
         Success = success,
         StatusCode = status.ToString(),
+        BillingStatus = status == 499 ? "cancelled" : "unbilled",
         Error = error is null ? "" : error[..Math.Min(error.Length, 1000)],
         SessionId = req.SessionId ?? "",
         PromptPreview = Trunc(PromptText(req), 256),

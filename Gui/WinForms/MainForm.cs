@@ -105,11 +105,7 @@ public class MainForm : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("打开界面", null, (_, _) => ShowFromTray());
         menu.Items.Add("在浏览器中打开", null, (_, _) => OpenInSystemBrowser());
-        menu.Items.Add("退出", null, (_, _) =>
-        {
-            _reallyClose = true;
-            Close();
-        });
+        menu.Items.Add("退出", null, (_, _) => RequestExit());
         _trayIcon.ContextMenuStrip = menu;
 
         // Initialize WebView2 once the form has loaded — by then the message
@@ -117,6 +113,12 @@ public class MainForm : Form
         // installed, so async continuations resume on the UI thread. Doing it
         // earlier (before Application.Run) silently breaks navigation.
         Load += OnFormLoad;
+    }
+
+    internal void RequestExit()
+    {
+        _reallyClose = true;
+        Close();
     }
 
     private async void OnFormLoad(object? sender, EventArgs e)

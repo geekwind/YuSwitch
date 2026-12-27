@@ -49,14 +49,11 @@ public static class AnthropicEndpoints
 
         var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
         var key = ctx.Items["ApiKeyEntity"] as YuSwitch.Data.Entities.ApiKeyEntity;
-        var preflight = await billing.PreflightAsync(key, ct);
-        if (!preflight.Allowed)
-            return AnthropicError(402, preflight.Error ?? "insufficient balance", "insufficient_quota");
-
         var idem = BillingService.CreateContext(ctx.Request, "POST /v1/messages", rawBody);
         ctx.Response.Headers["X-Request-Id"] = idem.TraceRequestId;
-        var decision = await billing.BeginRequestAsync(
-            key, idem.BillingId, idem.IsClientIdempotencyKey, idem.RequestHash, idem.TraceRequestId, ct);
+        var decision = await billing.PrepareRequestAsync(key, idem, ct);
+        if (decision.Kind == "denied")
+            return AnthropicError(402, decision.ErrorMessage ?? "insufficient balance", "insufficient_quota");
         if (decision.Kind == "conflict")
             return AnthropicError(409, decision.ErrorMessage ?? "idempotency conflict", "invalid_request_error");
         if (decision.Kind == "replay")
@@ -124,15 +121,15 @@ public static class AnthropicEndpoints
             if (key?.UserId is not null)
             {
                 var msg = resp.Choices.FirstOrDefault()?.Message;
-                var billUsage = resp.Usage ?? BillingService.EstimateChatUsage(chatReq, msg?.Content, msg?.ReasoningContent);
+                var billUsage = BillingService.ReportedUsage(resp.Usage) ?? BillingService.EstimateChatUsage(chatReq, msg?.Content, msg?.ReasoningContent);
                 var charge = await billing.ChargeAsync(
                     key, chatReq.ClientModel, billUsage, config,
                     idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
                     responseJson, "application/json", 200, chatReq.LastUsageLog, CancellationToken.None);
                 if (!charge.Charged && charge.Status == "conflict")
                     return AnthropicError(409, "idempotency key already used with different request content", "invalid_request_error");
-                if (!charge.Charged && charge.Status == "insufficient_balance")
-                    return AnthropicError(402, "insufficient balance", "insufficient_quota");
+                if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } denial)
+                    return AnthropicError(402, denial, "insufficient_quota");
             }
             return new StatusTextResult(responseJson, "application/json", 200);
         }
@@ -229,7 +226,6 @@ public static class AnthropicEndpoints
             completionIncludesReasoning |= u0.CompletionTokensIncludeReasoning;
         }
 
-        await SseWriter.StartSseAsync(ctx.Response);
         var msgId = "msg_" + Guid.NewGuid().ToString("N");
         var startPayload = new
         {
@@ -246,7 +242,6 @@ public static class AnthropicEndpoints
                 usage = BuildAnthropicUsage(inputTokens, 0, cacheCreationTokens, cacheReadTokens, promptIncludesCached),
             },
         };
-        await WriteEventAsync(ctx.Response, "message_start", startPayload, ct);
 
         async Task CloseThinkingAsync()
         {
@@ -381,6 +376,8 @@ public static class AnthropicEndpoints
 
         try
         {
+            await SseWriter.StartSseAsync(ctx.Response);
+            await WriteEventAsync(ctx.Response, "message_start", startPayload, ct);
             if (hasFirst)
                 await ProcessChunkAsync(iter.Current);
             while (await iter.MoveNextAsync())
@@ -404,16 +401,6 @@ public static class AnthropicEndpoints
                 "tool_calls" => "tool_use",
                 _ => "end_turn",
             };
-            await WriteEventAsync(ctx.Response, "message_delta",
-                new
-                {
-                    type = "message_delta",
-                    delta = new { stop_reason = stopReason, stop_sequence = (string?)null },
-                    usage = BuildAnthropicUsage(inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, promptIncludesCached),
-                }, ct);
-
-            await WriteEventAsync(ctx.Response, "message_stop",
-                new { type = "message_stop" }, ct);
             if (key?.UserId is not null)
             {
                 var billUsage = (inputTokens > 0 || outputTokens > 0 || cacheCreationTokens > 0 || cacheReadTokens > 0)
@@ -429,11 +416,30 @@ public static class AnthropicEndpoints
                         CompletionTokensIncludeReasoning = completionIncludesReasoning,
                     }
                     : BillingService.EstimateChatUsage(chatReq, streamedText.ToString(), streamedThinking.ToString());
-                await billing.ChargeAsync(
+                var charge = await billing.ChargeAsync(
                     key, chatReq.ClientModel, billUsage, config,
                     idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
                     telemetry: chatReq.LastUsageLog, ct: CancellationToken.None);
+                if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } message)
+                {
+                    await WriteEventAsync(ctx.Response, "error", new
+                    {
+                        type = "error",
+                        error = new { type = "insufficient_quota", message },
+                    }, ct);
+                    return Results.Empty;
+                }
             }
+            await WriteEventAsync(ctx.Response, "message_delta",
+                new
+                {
+                    type = "message_delta",
+                    delta = new { stop_reason = stopReason, stop_sequence = (string?)null },
+                    usage = BuildAnthropicUsage(inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens, promptIncludesCached),
+                }, ct);
+
+            await WriteEventAsync(ctx.Response, "message_stop",
+                new { type = "message_stop" }, ct);
             await ctx.Response.Body.FlushAsync(ct);
             return Results.Empty;
         }

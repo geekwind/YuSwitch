@@ -92,10 +92,14 @@ StaticWebAssetsLoader.UseStaticWebAssets(builder.Environment, builder.Configurat
 
 // --- Serilog ---
 Log.Logger = new LoggerConfiguration()
+    // Avoid writing SQL and HTTP diagnostics for every inference request.
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore.Database.Command", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("System.Net.Http.HttpClient", Serilog.Events.LogEventLevel.Warning)
     .ReadFrom.Configuration(builder.Configuration)
     .Enrich.FromLogContext()
     .WriteTo.Console()
-    .WriteTo.File("logs/yuswitch-.log", rollingInterval: RollingInterval.Day)
+    .WriteTo.File("logs/yuswitch-.log", rollingInterval: RollingInterval.Day, rollOnFileSizeLimit: true)
     .CreateLogger();
 builder.Host.UseSerilog();
 
@@ -241,6 +245,9 @@ builder.Services.AddSingleton<GatewayService>();
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddScoped<AntDesign.JsInterop.DomEventService, ServerDomEventService>();
+builder.Services.AddScoped<RealtimeCircuit>();
+builder.Services.AddScoped<Microsoft.AspNetCore.Components.Server.Circuits.CircuitHandler>(
+    sp => sp.GetRequiredService<RealtimeCircuit>());
 builder.Services.AddAntDesign();
 // HttpClient for Blazor components. NavigationManager resolves in both the
 // prerender scope and the interactive circuit scope (where HttpContext is
@@ -370,6 +377,7 @@ using (var scope = app.Services.CreateScope())
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_UsageLogs_RequestId" ON "UsageLogs" ("RequestId");""");
         await db.Database.ExecuteSqlRawAsync("""CREATE INDEX IF NOT EXISTS "IX_UsageLogs_ApiKeyId_IdempotencyKey" ON "UsageLogs" ("ApiKeyId", "IdempotencyKey");""");
         await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "IdempotencyRecords" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "UserId" INTEGER NOT NULL, "ApiKeyId" INTEGER NOT NULL, "IdempotencyKey" TEXT NOT NULL, "RequestHash" TEXT NOT NULL DEFAULT '', "Status" TEXT NOT NULL DEFAULT 'pending', "Cost" INTEGER NOT NULL DEFAULT 0, "TraceRequestId" TEXT NOT NULL DEFAULT '', "ResponseStatusCode" INTEGER NULL, "ResponseContentType" TEXT NULL, "ResponseBody" TEXT NULL, "CreatedAt" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);""");
+        await AddColumnIfMissingAsync(db, "IdempotencyRecords", "PendingOwner", "TEXT NULL");
         await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_IdempotencyRecords_UserId_ApiKeyId_IdempotencyKey" ON "IdempotencyRecords" ("UserId", "ApiKeyId", "IdempotencyKey");""");
 
         // P0-P2 tables: ModelCatalog, Groups, UserGroupRates, SubscriptionPlans, UserSubscriptions
@@ -505,6 +513,19 @@ app.UseForwardedHeaders(new ForwardedHeadersOptions
 });
 
 app.UseSerilogRequestLogging();
+
+// Long-lived Blazor sockets must not hold up the shutdown drain for active
+// inference requests when the administrator restarts from a connected tab.
+app.Use(async (context, next) =>
+{
+    if (!context.Request.Path.StartsWithSegments("/_blazor"))
+    {
+        await next();
+        return;
+    }
+    using var stop = app.Lifetime.ApplicationStopping.Register(context.Abort);
+    await next();
+});
 
 if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error", createScopeForErrors: true);

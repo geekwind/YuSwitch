@@ -560,18 +560,21 @@ def workflows(b, out, server):
         expect(row("qa-chat")).to_be_visible()
         shot("catalog")
         click("导入 LiteLLM JSON")
-        fill(
-            "textarea#litellmJson",
-            json.dumps(
-                {
-                    "qa-import": {
-                        "input_cost_per_token": 0.000004,
-                        "output_cost_per_token": 0.000012,
-                    }
+        # Wait for the animated dialog to accept real pointer input before
+        # pasting. A bare fill can target the still-mounting textarea.
+        field = modal().locator("textarea#litellmJson")
+        field.click()
+        payload = json.dumps(
+            {
+                "qa-import": {
+                    "input_cost_per_token": 0.000004,
+                    "output_cost_per_token": 0.000012,
                 }
-            ),
+            }
         )
+        fill(field, payload)
         shot("import-catalog")
+        expect(field).to_have_value(payload)
         click("开始导入", modal())
         expect(modal()).to_have_count(0)
         fill('input[placeholder="搜索价目表模型..."]', "qa-import")
@@ -689,7 +692,9 @@ def workflows(b, out, server):
         expect(row("订阅分组")).to_be_visible()
         payload = purchase.value.post_data_json
         assert payload["operationId"] and payload["planVersion"]
-        assert ctx.request.post(base + "/client/subscriptions/purchase", data=payload).ok
+        assert ctx.request.post(
+            base + "/client/subscriptions/purchase", data=payload
+        ).ok
         shot("portal-subs")
         assert before - balance() == 200000000000
         for i, n in enumerate(["模型与单价", "调用记录", "余额流水"]):

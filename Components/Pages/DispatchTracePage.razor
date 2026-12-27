@@ -2,7 +2,7 @@
 @page "/dispatch-trace"
 @inject HttpClient Http
 @inject ToastService Toasts
-@inject RealtimeNotificationService Notifications
+@inject RealtimeCircuit Notifications
 @using YuSwitch.Services
 @implements IDisposable
 
@@ -112,7 +112,7 @@ else
         _circuitId = Guid.NewGuid().ToString("N");
         _refreshCallback = (context) => InvokeAsync(async () =>
         {
-            if ((DateTime.UtcNow - _lastLoadAt).TotalMilliseconds < MinRefreshIntervalMs)
+            if (context?.RequiresReload != true && (DateTime.UtcNow - _lastLoadAt).TotalMilliseconds < MinRefreshIntervalMs)
                 return;
             // Only refresh when the new rows are relevant to the active filter.
             if (!string.IsNullOrEmpty(modelFilter) && context?.NewLogs is { Count: > 0 } batch &&

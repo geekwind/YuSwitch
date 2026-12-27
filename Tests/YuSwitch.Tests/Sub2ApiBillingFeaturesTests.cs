@@ -188,13 +188,28 @@ public class Sub2ApiBillingFeaturesTests
         Assert.True(charge1.Charged);
         Assert.Equal(BillingPrecision.ToAtomicCny(2m * expectedRate), charge1.Cost);
 
-        // Charge 2 more tokens -> crosses key QuotaLimit (3 CNY)
-        await billing.ChargeAsync(key, "m-cny", new Usage { PromptTokens = 2, TotalTokens = 2 }, config, "g-2", "", "tr-2", true, telemetry: new UsageLogEntity { ServiceName = "upstream-a" }, ct: CancellationToken.None);
+        // The second request would exceed 3 CNY. It must leave both the
+        // remaining allowance and the account balance untouched.
+        var blocked = await billing.ChargeAsync(key, "m-cny", new Usage { PromptTokens = 2, TotalTokens = 2 },
+            config, "g-2", "", "tr-2", true, telemetry: new UsageLogEntity { ServiceName = "upstream-a" });
+        Assert.Equal("quota_exceeded", blocked.Status);
+        Assert.False(blocked.Charged);
+        Assert.True((await billing.PreflightAsync(key, CancellationToken.None)).Allowed);
+
+        await using var verify = await dbf.CreateDbContextAsync();
+        var storedKey = await verify.ApiKeys.SingleAsync();
+        Assert.Equal(charge1.Cost, storedKey.QuotaUsed);
+        Assert.Equal(BillingPrecision.ToAtomicCny(100m) - charge1.Cost, (await verify.Users.SingleAsync()).Balance);
+        Assert.Single(await verify.CreditLedger.ToListAsync());
+        var rejected = await verify.UsageLogs.SingleAsync(l => l.BillingStatus == "quota_exceeded");
+        Assert.False(rejected.Success);
+        Assert.Equal(0, rejected.Cost);
+        storedKey.QuotaLimit = storedKey.QuotaUsed;
+        await verify.SaveChangesAsync();
         var preflight = await billing.PreflightAsync(key, CancellationToken.None);
         Assert.False(preflight.Allowed);
         Assert.Contains("quota", preflight.Error);
 
-        await using var verify = await dbf.CreateDbContextAsync();
         var log = await verify.UsageLogs.OrderBy(l => l.Id).FirstAsync();
         Assert.Equal("vip", log.GroupName);
         Assert.Equal("balance", log.BillingType);

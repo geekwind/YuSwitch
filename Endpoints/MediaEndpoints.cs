@@ -188,8 +188,8 @@ public static class MediaEndpoints
                     null, res.ContentType, 200, mediaCtx.LastUsageLog, CancellationToken.None);
                 if (!charge.Charged && charge.Status == "conflict")
                     return Error(409, "idempotency key already used with different request content", "idempotency_conflict");
-                if (!charge.Charged && charge.Status == "insufficient_balance")
-                    return Error(402, "insufficient balance", "insufficient_quota");
+                if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } denial)
+                    return Error(402, denial, "insufficient_quota");
             }
             return Results.Bytes(res.Bytes, res.ContentType);
         }
@@ -256,14 +256,11 @@ public static class MediaEndpoints
 
         var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
         var key = ctx.Items["ApiKeyEntity"] as ApiKeyEntity;
-        var preflight = await billing.PreflightAsync(key, ct);
-        if (!preflight.Allowed)
-            return new GateResult(Error(402, preflight.Error ?? "insufficient balance", "insufficient_quota"), key, apiKeyName, default);
-
         var idem = BillingService.CreateContext(ctx.Request, endpointTag, bodyBytes);
         ctx.Response.Headers["X-Request-Id"] = idem.TraceRequestId;
-        var decision = await billing.BeginRequestAsync(
-            key, idem.BillingId, idem.IsClientIdempotencyKey, idem.RequestHash, idem.TraceRequestId, ct);
+        var decision = await billing.PrepareRequestAsync(key, idem, ct);
+        if (decision.Kind == "denied")
+            return new GateResult(Error(402, decision.ErrorMessage ?? "insufficient balance", "insufficient_quota"), key, apiKeyName, idem);
         if (decision.Kind == "conflict")
             return new GateResult(Error(409, decision.ErrorMessage ?? "idempotency conflict", "idempotency_conflict"), key, apiKeyName, idem);
         if (decision.Kind == "replay")
@@ -283,8 +280,8 @@ public static class MediaEndpoints
             responseBody, contentType, 200, telemetry, CancellationToken.None);
         if (!charge.Charged && charge.Status == "conflict")
             return Error(409, "idempotency key already used with different request content", "idempotency_conflict");
-        if (!charge.Charged && charge.Status == "insufficient_balance")
-            return Error(402, "insufficient balance", "insufficient_quota");
+        if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } denial)
+            return Error(402, denial, "insufficient_quota");
         return null;
     }
 

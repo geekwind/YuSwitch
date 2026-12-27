@@ -2,7 +2,7 @@
 @page "/usage"
 @inject HttpClient Http
 @inject ToastService Toasts
-@inject RealtimeNotificationService Notifications
+@inject RealtimeCircuit Notifications
 @using YuSwitch.Services
 @implements IDisposable
 
@@ -164,6 +164,8 @@ else if (stats is not null)
     private bool loading = true;
     private bool loadError;
     private bool _errorNotified;
+    private bool _refreshPending, _refreshRunning, _disposed;
+    private int _loadVersion;
     private UsageFilterBar.FilterValues filter = new(24, "", "", "", "", "");
     private List<(double x, double y)> reqPts = new();
     private List<(double x, double y)> failPts = new();
@@ -179,11 +181,24 @@ else if (stats is not null)
 
         _refreshCallback = (context) => InvokeAsync(async () =>
         {
-            if (autoRefresh && ShouldRefresh(context))
+            if (_disposed || !autoRefresh || !ShouldRefresh(context)) return;
+            _refreshPending = true;
+            if (_refreshRunning) return;
+            _refreshRunning = true;
+            try
             {
-                await LoadAsync();
-                StateHasChanged();
+                // A large history can take longer to aggregate than the live
+                // event window. Coalesce bursts instead of piling up queries.
+                while (_refreshPending && !_disposed && autoRefresh)
+                {
+                    await Task.Delay(2000);
+                    if (_disposed || !autoRefresh || !Notifications.Connected) break;
+                    _refreshPending = false;
+                    await LoadAsync();
+                    if (!_disposed) StateHasChanged();
+                }
             }
+            finally { _refreshRunning = false; }
         });
 
         if (!string.IsNullOrEmpty(_circuitId))
@@ -200,7 +215,7 @@ else if (stats is not null)
         if (string.IsNullOrEmpty(filter.Model) && string.IsNullOrEmpty(filter.Service) && string.IsNullOrEmpty(filter.Provider))
             return true;
 
-        if (context is null) return true;
+        if (context is null || context.RequiresReload) return true;
 
         // A debounced batch can hold rows for several models/services — refresh
         // if ANY of them matches (the batch's scalar fields only describe the
@@ -226,6 +241,8 @@ else if (stats is not null)
 
     public void Dispose()
     {
+        _disposed = true;
+        _loadVersion++;
         if (!string.IsNullOrEmpty(_circuitId))
         {
             Notifications.Unsubscribe(_circuitId, "new-log");
@@ -238,6 +255,7 @@ else if (stats is not null)
     {
         // Skeleton for the first paint only: live refreshes swap the numbers in
         // place so the page never blanks out.
+        var version = ++_loadVersion;
         var firstLoad = stats is null;
         if (firstLoad)
         {
@@ -248,13 +266,18 @@ else if (stats is not null)
                  $"&service={Uri.EscapeDataString(filter.Service)}&provider={Uri.EscapeDataString(filter.Provider)}";
         try
         {
-            stats = await Http.GetFromJsonAsync<UsageStats>("/admin/usage" + qs);
-            hourly = await Http.GetFromJsonAsync<List<HourlyBucket>>("/admin/usage/hourly" + qs);
+            var next = await Http.GetFromJsonAsync<UsageStats>("/admin/usage" + qs);
+            if (version != _loadVersion) return;
+            var buckets = await Http.GetFromJsonAsync<List<HourlyBucket>>("/admin/usage/hourly" + qs);
+            if (version != _loadVersion) return;
+            stats = next;
+            hourly = buckets;
             BuildSeries();
             _errorNotified = false;
         }
         catch
         {
+            if (version != _loadVersion) return;
             // A background refresh failure keeps the last good numbers on screen
             // — only the first load has nothing to show, so only it becomes an
             // error state. (An outage must not masquerade as "no data" either.)

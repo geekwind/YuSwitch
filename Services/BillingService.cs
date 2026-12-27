@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using YuSwitch.Data;
 using YuSwitch.Data.Entities;
@@ -11,6 +10,7 @@ namespace YuSwitch.Services;
 public sealed class BillingService
 {
     private readonly IDbContextFactory<AppDbContext> _dbf;
+    private readonly BillingWriter _writer;
     private readonly UsageService? _usage;
     private readonly ConfigService? _config;
     private readonly AppSettingsService? _settings;
@@ -21,6 +21,7 @@ public sealed class BillingService
         AppSettingsService? settings = null)
     {
         _dbf = dbf;
+        _writer = new BillingWriter(dbf);
         _usage = usage;
         _config = config;
         _settings = settings;
@@ -116,6 +117,13 @@ public sealed class BillingService
         };
     }
 
+    // Some vendors return a placeholder usage object full of zeros. Treat it
+    // like missing usage rather than letting a successful request escape billing.
+    public static Usage? ReportedUsage(Usage? usage) =>
+        usage is not null && (usage.PromptTokens > 0 || usage.CompletionTokens > 0 ||
+            usage.CacheReadInputTokens > 0 || usage.CacheCreationInputTokens > 0 ||
+            usage.ReasoningTokens > 0) ? usage : null;
+
     public static Usage EstimateEmbeddingUsage(EmbeddingRequest req)
     {
         long units = 0;
@@ -205,6 +213,68 @@ public sealed class BillingService
     private static bool WindowExpired(DateTime? start, TimeSpan window, DateTime utcNow) =>
         start is null || (utcNow - start.Value) >= window;
 
+    // An already paid response can be retrieved even if that transaction
+    // consumed the final cent. Never create a new reservation on a denial.
+    public async Task<IdempotencyDecision> PrepareRequestAsync(
+        ApiKeyEntity? key, IdempotencyContext idem, CancellationToken ct)
+    {
+        var preflight = await PreflightAsync(key, ct);
+        if (preflight.Allowed)
+            return await BeginRequestAsync(key, idem.BillingId, idem.IsClientIdempotencyKey,
+                idem.RequestHash, idem.TraceRequestId, ct);
+
+        if (key?.UserId is int uid && idem.IsClientIdempotencyKey)
+        {
+            await using var db = await _dbf.CreateDbContextAsync(ct);
+            var paid = await db.IdempotencyRecords.AsNoTracking().SingleOrDefaultAsync(
+                x => x.UserId == uid && x.ApiKeyId == key.Id && x.IdempotencyKey == idem.BillingId &&
+                     x.Status == "charged" && db.Users.Any(u => u.Id == uid && u.Enabled && u.Status == "active") &&
+                     db.ApiKeys.Any(k => k.Id == key.Id && k.Enabled && k.UserId == uid), ct);
+            if (paid is not null) return CompletedDecision(paid, idem.RequestHash);
+        }
+        return new IdempotencyDecision("denied", preflight.Error);
+    }
+
+    private static IdempotencyDecision CompletedDecision(BillingIdempotencyEntity existing, string requestHash)
+    {
+        if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
+            return IdempotencyDecision.Conflict("idempotency key already used with different request content");
+        if (existing.ResponseStatusCode is int code && existing.ResponseBody is not null)
+            return IdempotencyDecision.Replay(code, existing.ResponseContentType ?? "application/json", existing.ResponseBody);
+        return IdempotencyDecision.Conflict("idempotency key already used for a completed request");
+    }
+
+    public static string? RejectionMessage(string status) => status switch
+    {
+        "insufficient_balance" => "insufficient balance",
+        "quota_exceeded" => "api key spend limit exceeded",
+        "subscription_inactive" => "subscription is inactive",
+        "subscription_quota_exceeded" => "subscription quota exceeded",
+        "key_changed" => "api key disabled or reassigned",
+        _ => null,
+    };
+
+    // Never expire a live stream by age. Only reclaim a reservation if its
+    // process on this host has exited. A charged record is never reclaimed.
+    private static readonly string Owner = $"{Environment.MachineName}|{Environment.ProcessId}|{Guid.NewGuid():N}";
+
+    private static bool OwnerExited(string? owner)
+    {
+        if (owner is null || owner == Owner) return false;
+        var parts = owner.Split('|');
+        if (parts.Length != 3 || parts[0] != Environment.MachineName ||
+            !int.TryParse(parts[1], out var pid) || pid <= 0 || !Guid.TryParseExact(parts[2], "N", out _))
+            return false;
+        if (pid == Environment.ProcessId) return true; // PID reused by this process.
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            return process.HasExited;
+        }
+        catch (ArgumentException) { return true; }
+        catch (Exception) { return false; } // Unknown process state: preserve the reservation.
+    }
+
     /// <summary>Pre-flight idempotency reservation scoped to (UserId, ApiKeyId, IdempotencyKey).
     /// Rejects mismatched payloads or concurrent in-flight duplicates with Conflict (409),
     /// and replays completed non-streaming responses when cached.</summary>
@@ -214,7 +284,7 @@ public sealed class BillingService
         if (key?.UserId is not int uid || !isClientProvided || string.IsNullOrEmpty(idempotencyKey))
             return IdempotencyDecision.Proceed();
 
-        return await ExecuteSqliteTxAsync(async db =>
+        return await _writer.ExecuteAsync(async db =>
         {
             var existing = await db.IdempotencyRecords.SingleOrDefaultAsync(
                 x => x.UserId == uid && x.ApiKeyId == key.Id && x.IdempotencyKey == idempotencyKey, ct);
@@ -227,6 +297,7 @@ public sealed class BillingService
                     IdempotencyKey = idempotencyKey,
                     RequestHash = requestHash,
                     Status = "pending",
+                    PendingOwner = Owner,
                     TraceRequestId = traceRequestId,
                     CreatedAt = DateTime.UtcNow,
                     UpdatedAt = DateTime.UtcNow,
@@ -238,18 +309,15 @@ public sealed class BillingService
             if (!string.Equals(existing.RequestHash, requestHash, StringComparison.Ordinal))
                 return (Commit: false, Result: IdempotencyDecision.Conflict("idempotency key already used with different request content"));
 
-            if (existing.Status == "pending")
+            if (existing.Status == "pending" && !OwnerExited(existing.PendingOwner))
                 return (Commit: false, Result: IdempotencyDecision.Conflict("a request with this idempotency key is already in progress"));
 
             if (existing.Status == "charged")
-            {
-                if (existing.ResponseStatusCode is int code && existing.ResponseBody is not null)
-                    return (Commit: false, Result: IdempotencyDecision.Replay(code, existing.ResponseContentType ?? "application/json", existing.ResponseBody));
-                return (Commit: false, Result: IdempotencyDecision.Conflict("idempotency key already used for a completed request"));
-            }
+                return (Commit: false, Result: CompletedDecision(existing, requestHash));
 
             // Previous attempt failed before billing → allow clean retry.
             existing.Status = "pending";
+            existing.PendingOwner = Owner;
             existing.TraceRequestId = traceRequestId;
             existing.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
@@ -263,13 +331,14 @@ public sealed class BillingService
             return;
         try
         {
-            await ExecuteSqliteTxAsync(async db =>
+            await _writer.ExecuteAsync(async db =>
             {
                 var existing = await db.IdempotencyRecords.SingleOrDefaultAsync(
                     x => x.UserId == uid && x.ApiKeyId == key.Id && x.IdempotencyKey == idempotencyKey, ct);
                 if (existing is not null && existing.Status == "pending")
                 {
                     existing.Status = "failed";
+                    existing.PendingOwner = null;
                     existing.UpdatedAt = DateTime.UtcNow;
                     await db.SaveChangesAsync(ct);
                     return (Commit: true, Result: true);
@@ -428,7 +497,7 @@ public sealed class BillingService
             if (telemetry is not null)
             {
                 telemetry.BillingStatus = "unbilled_no_usage";
-                _usage?.Record(telemetry);
+                if (_usage is not null) await _usage.RecordAsync(telemetry);
             }
             return (false, 0, "unbilled_no_usage");
         }
@@ -450,7 +519,7 @@ public sealed class BillingService
             if (telemetry is not null)
             {
                 telemetry.BillingStatus = "unbilled_unknown_price";
-                _usage?.Record(telemetry);
+                if (_usage is not null) await _usage.RecordAsync(telemetry);
             }
             return (false, 0, "unbilled_unknown_price");
         }
@@ -468,8 +537,10 @@ public sealed class BillingService
             ? "srv-" + Guid.NewGuid().ToString("N")
             : idempotencyKey;
 
+        // Server-generated IDs have no client replay path.
+        if (string.IsNullOrEmpty(requestHash)) responseBody = null;
         UsageLogEntity? notifyLog = null;
-        var result = await ExecuteSqliteTxAsync<(bool Charged, long Cost, string Status)>(async db =>
+        var result = await _writer.ExecuteAsync<(bool Charged, long Cost, string Status)>(async db =>
         {
             var existing = await db.IdempotencyRecords.SingleOrDefaultAsync(
                 x => x.UserId == uid && x.ApiKeyId == key.Id && x.IdempotencyKey == effectiveBillingId, ct);
@@ -484,6 +555,42 @@ public sealed class BillingService
             }
 
             var utcNow = DateTime.UtcNow;
+            async Task<(bool Commit, (bool Charged, long Cost, string Status) Result)> RejectAsync(string status)
+            {
+                if (existing is { Status: "pending" })
+                {
+                    existing.Status = "failed";
+                    existing.PendingOwner = null;
+                    existing.UpdatedAt = utcNow;
+                }
+                if (telemetry is not null)
+                {
+                    telemetry.Success = false;
+                    telemetry.StatusCode = "402";
+                    telemetry.Error = RejectionMessage(status) ?? status;
+                    telemetry.Cost = 0;
+                    telemetry.UpstreamCost = breakdown.UpstreamCost;
+                    telemetry.BillingStatus = status;
+                    db.UsageLogs.Add(telemetry);
+                    notifyLog = telemetry;
+                }
+                await db.SaveChangesAsync(ct);
+                return (true, (false, 0, status));
+            }
+
+            // Preflight is advisory: several requests may pass it simultaneously.
+            // Re-read and enforce the exact cost inside the debit transaction.
+            var trackedKey = await db.ApiKeys.SingleOrDefaultAsync(x => x.Id == key.Id, ct);
+            if (trackedKey is null || !trackedKey.Enabled || trackedKey.UserId != uid || trackedKey.GroupId != key.GroupId)
+                return await RejectAsync("key_changed");
+
+            bool Exceeds(long? limit, long used) => limit is > 0 && cost > limit.Value - used;
+            if (Exceeds(trackedKey.QuotaLimit, trackedKey.QuotaUsed) ||
+                Exceeds(trackedKey.RateLimit5h, WindowExpired(trackedKey.Window5hStart, TimeSpan.FromHours(5), utcNow) ? 0 : trackedKey.Usage5h) ||
+                Exceeds(trackedKey.RateLimit1d, WindowExpired(trackedKey.Window1dStart, TimeSpan.FromDays(1), utcNow) ? 0 : trackedKey.Usage1d) ||
+                Exceeds(trackedKey.RateLimit7d, WindowExpired(trackedKey.Window7dStart, TimeSpan.FromDays(7), utcNow) ? 0 : trackedKey.Usage7d))
+                return await RejectAsync("quota_exceeded");
+
             var isSubscription = group is { IsSubscriptionType: true };
             int? subscriptionId = null;
             string billingType;
@@ -493,18 +600,12 @@ public sealed class BillingService
                 var sub = await db.UserSubscriptions.SingleOrDefaultAsync(
                     x => x.UserId == uid && x.GroupId == group.Id, ct);
                 if (sub is null || sub.Status != "active" || sub.ExpiresAt <= utcNow)
-                {
-                    if (existing is not null && existing.Status == "pending")
-                    {
-                        existing.Status = "failed";
-                        existing.UpdatedAt = utcNow;
-                        await db.SaveChangesAsync(ct);
-                        return (Commit: true, Result: (false, cost, "subscription_inactive"));
-                    }
-                    return (Commit: false, Result: (false, cost, "subscription_inactive"));
-                }
+                    return await RejectAsync("subscription_inactive");
 
                 var (dUsed, wUsed, mUsed, resetD, resetW, resetM) = SubscriptionService.EffectiveWindowUsages(sub, utcNow);
+                if (Exceeds(group.DailyLimitCny, dUsed) || Exceeds(group.WeeklyLimitCny, wUsed) ||
+                    Exceeds(group.MonthlyLimitCny, mUsed))
+                    return await RejectAsync("subscription_quota_exceeded");
                 if (resetD) sub.DailyWindowStart = utcNow;
                 if (resetW) sub.WeeklyWindowStart = utcNow;
                 if (resetM) sub.MonthlyWindowStart = utcNow;
@@ -521,54 +622,41 @@ public sealed class BillingService
                     $"UPDATE Users SET Balance = Balance - {cost}, TotalSpent = TotalSpent + {cost} WHERE Id = {uid} AND Enabled = 1 AND Status = 'active' AND Balance >= {cost}",
                     ct);
                 if (affected != 1)
-                {
-                    if (existing is not null && existing.Status == "pending")
-                    {
-                        existing.Status = "failed";
-                        existing.UpdatedAt = utcNow;
-                        await db.SaveChangesAsync(ct);
-                        return (Commit: true, Result: (false, cost, "insufficient_balance"));
-                    }
-                    return (Commit: false, Result: (false, cost, "insufficient_balance"));
-                }
+                    return await RejectAsync("insufficient_balance");
                 billingType = "balance";
             }
 
             // Update per-key monetary quota & sliding spend windows when tracked
             if (cost > 0)
             {
-                var trackedKey = await db.ApiKeys.SingleOrDefaultAsync(x => x.Id == key.Id, ct);
-                if (trackedKey is not null)
+                if (trackedKey.QuotaLimit > 0)
+                    trackedKey.QuotaUsed += cost;
+                if (trackedKey.RateLimit5h > 0)
                 {
-                    if (trackedKey.QuotaLimit > 0)
-                        trackedKey.QuotaUsed += cost;
-                    if (trackedKey.RateLimit5h > 0)
+                    if (WindowExpired(trackedKey.Window5hStart, TimeSpan.FromHours(5), utcNow))
                     {
-                        if (WindowExpired(trackedKey.Window5hStart, TimeSpan.FromHours(5), utcNow))
-                        {
-                            trackedKey.Window5hStart = utcNow;
-                            trackedKey.Usage5h = 0;
-                        }
-                        trackedKey.Usage5h += cost;
+                        trackedKey.Window5hStart = utcNow;
+                        trackedKey.Usage5h = 0;
                     }
-                    if (trackedKey.RateLimit1d > 0)
+                    trackedKey.Usage5h += cost;
+                }
+                if (trackedKey.RateLimit1d > 0)
+                {
+                    if (WindowExpired(trackedKey.Window1dStart, TimeSpan.FromHours(24), utcNow))
                     {
-                        if (WindowExpired(trackedKey.Window1dStart, TimeSpan.FromHours(24), utcNow))
-                        {
-                            trackedKey.Window1dStart = utcNow;
-                            trackedKey.Usage1d = 0;
-                        }
-                        trackedKey.Usage1d += cost;
+                        trackedKey.Window1dStart = utcNow;
+                        trackedKey.Usage1d = 0;
                     }
-                    if (trackedKey.RateLimit7d > 0)
+                    trackedKey.Usage1d += cost;
+                }
+                if (trackedKey.RateLimit7d > 0)
+                {
+                    if (WindowExpired(trackedKey.Window7dStart, TimeSpan.FromDays(7), utcNow))
                     {
-                        if (WindowExpired(trackedKey.Window7dStart, TimeSpan.FromDays(7), utcNow))
-                        {
-                            trackedKey.Window7dStart = utcNow;
-                            trackedKey.Usage7d = 0;
-                        }
-                        trackedKey.Usage7d += cost;
+                        trackedKey.Window7dStart = utcNow;
+                        trackedKey.Usage7d = 0;
                     }
+                    trackedKey.Usage7d += cost;
                 }
             }
 
@@ -593,6 +681,7 @@ public sealed class BillingService
             else
             {
                 existing.Status = "charged";
+                existing.PendingOwner = null;
                 existing.Cost = cost;
                 if (!string.IsNullOrEmpty(requestHash)) existing.RequestHash = requestHash;
                 if (!string.IsNullOrEmpty(traceRequestId)) existing.TraceRequestId = traceRequestId;
@@ -614,140 +703,63 @@ public sealed class BillingService
                 });
             }
 
-            var existingLog = await db.UsageLogs.FirstOrDefaultAsync(
-                x => x.ApiKeyId == key.Id && x.IdempotencyKey == effectiveBillingId, ct);
-            if (existingLog is not null)
+            // Failed attempts have their own diagnostics. Never turn an old
+            // failure into a charged row or overwrite the successful retry.
+            var log = new UsageLogEntity
             {
-                existingLog.UserId = uid;
-                existingLog.Cost = cost;
-                existingLog.BaseCost = breakdown.BaseCost;
-                existingLog.UpstreamCost = breakdown.UpstreamCost;
-                existingLog.InputCost = breakdown.InputCost;
-                existingLog.OutputCost = breakdown.OutputCost;
-                existingLog.CacheCreationCost = breakdown.CacheCreationCost;
-                existingLog.CacheReadCost = breakdown.CacheReadCost;
-                existingLog.ReasoningCost = breakdown.ReasoningCost;
-                existingLog.RateMultiplier = breakdown.RateMultiplier;
-                existingLog.ServiceCostMultiplier = breakdown.ServiceCostMultiplier;
-                existingLog.GroupId = group?.Id;
-                existingLog.GroupName = group?.Name ?? "";
-                existingLog.SubscriptionId = subscriptionId;
-                existingLog.BillingType = billingType;
-                existingLog.LongContextApplied = breakdown.LongContextApplied;
-                existingLog.UsdToCnyRate = breakdown.UsdToCnyRate;
-                existingLog.BillingStatus = "charged";
-                if (!string.IsNullOrEmpty(traceRequestId)) existingLog.RequestId = traceRequestId;
-                if (!string.IsNullOrEmpty(requestHash)) existingLog.RequestHash = requestHash;
-                notifyLog = existingLog;
-            }
-            else
-            {
-                var log = new UsageLogEntity
-                {
-                    UserId = uid,
-                    ApiKeyId = key.Id,
-                    ApiKeyName = key.Name,
-                    Model = modelName,
-                    UpstreamModel = telemetry?.UpstreamModel ?? model?.ResolveUpstreamModel() ?? "",
-                    ProviderType = telemetry?.ProviderType ?? svc?.ProviderType ?? "",
-                    ServiceName = telemetry?.ServiceName ?? svc?.Name ?? "",
-                    PromptTokens = usage.PromptTokens,
-                    CompletionTokens = usage.CompletionTokens,
-                    TotalTokens = effectiveTotal,
-                    ReasoningTokens = Math.Max(usage.ReasoningTokens, telemetry?.ReasoningTokens ?? 0),
-                    CacheCreationTokens = Math.Max(usage.CacheCreationInputTokens, telemetry?.CacheCreationTokens ?? 0),
-                    CacheReadTokens = Math.Max(usage.CacheReadInputTokens, telemetry?.CacheReadTokens ?? 0),
-                    CacheHit = usage.CacheReadInputTokens > 0 || (telemetry?.CacheHit ?? false),
-                    LatencyMs = telemetry?.LatencyMs ?? 0,
-                    TtftMs = telemetry?.TtftMs ?? 0,
-                    Stream = telemetry?.Stream ?? false,
-                    SessionId = telemetry?.SessionId ?? "",
-                    PromptPreview = telemetry?.PromptPreview ?? "",
-                    ResponsePreview = telemetry?.ResponsePreview ?? "",
-                    Cost = cost,
-                    BaseCost = breakdown.BaseCost,
-                    UpstreamCost = breakdown.UpstreamCost,
-                    InputCost = breakdown.InputCost,
-                    OutputCost = breakdown.OutputCost,
-                    CacheCreationCost = breakdown.CacheCreationCost,
-                    CacheReadCost = breakdown.CacheReadCost,
-                    ReasoningCost = breakdown.ReasoningCost,
-                    RateMultiplier = breakdown.RateMultiplier,
-                    ServiceCostMultiplier = breakdown.ServiceCostMultiplier,
-                    GroupId = group?.Id,
-                    GroupName = group?.Name ?? "",
-                    SubscriptionId = subscriptionId,
-                    BillingType = billingType,
-                    LongContextApplied = breakdown.LongContextApplied,
-                    UsdToCnyRate = breakdown.UsdToCnyRate,
-                    RequestId = traceRequestId,
-                    IdempotencyKey = effectiveBillingId,
-                    RequestHash = requestHash,
-                    BillingStatus = "charged",
-                    Success = true,
-                    StatusCode = "200",
-                };
-                db.UsageLogs.Add(log);
-                notifyLog = log;
-            }
+                UserId = uid,
+                ApiKeyId = key.Id,
+                ApiKeyName = key.Name,
+                Model = modelName,
+                UpstreamModel = telemetry?.UpstreamModel ?? model?.ResolveUpstreamModel() ?? "",
+                ProviderType = telemetry?.ProviderType ?? svc?.ProviderType ?? "",
+                ServiceName = telemetry?.ServiceName ?? svc?.Name ?? "",
+                PromptTokens = usage.PromptTokens,
+                CompletionTokens = usage.CompletionTokens,
+                TotalTokens = effectiveTotal,
+                ReasoningTokens = Math.Max(usage.ReasoningTokens, telemetry?.ReasoningTokens ?? 0),
+                CacheCreationTokens = Math.Max(usage.CacheCreationInputTokens, telemetry?.CacheCreationTokens ?? 0),
+                CacheReadTokens = Math.Max(usage.CacheReadInputTokens, telemetry?.CacheReadTokens ?? 0),
+                CacheHit = usage.CacheReadInputTokens > 0 || (telemetry?.CacheHit ?? false),
+                LatencyMs = telemetry?.LatencyMs ?? 0,
+                TtftMs = telemetry?.TtftMs ?? 0,
+                Stream = telemetry?.Stream ?? false,
+                SessionId = telemetry?.SessionId ?? "",
+                PromptPreview = telemetry?.PromptPreview ?? "",
+                ResponsePreview = telemetry?.ResponsePreview ?? "",
+                Cost = cost,
+                BaseCost = breakdown.BaseCost,
+                UpstreamCost = breakdown.UpstreamCost,
+                InputCost = breakdown.InputCost,
+                OutputCost = breakdown.OutputCost,
+                CacheCreationCost = breakdown.CacheCreationCost,
+                CacheReadCost = breakdown.CacheReadCost,
+                ReasoningCost = breakdown.ReasoningCost,
+                RateMultiplier = breakdown.RateMultiplier,
+                ServiceCostMultiplier = breakdown.ServiceCostMultiplier,
+                GroupId = group?.Id,
+                GroupName = group?.Name ?? "",
+                SubscriptionId = subscriptionId,
+                BillingType = billingType,
+                LongContextApplied = breakdown.LongContextApplied,
+                UsdToCnyRate = breakdown.UsdToCnyRate,
+                RequestId = traceRequestId,
+                IdempotencyKey = effectiveBillingId,
+                RequestHash = requestHash,
+                BillingStatus = "charged",
+                Success = true,
+                StatusCode = "200",
+            };
+            db.UsageLogs.Add(log);
+            notifyLog = log;
 
             await db.SaveChangesAsync(ct);
             return (Commit: true, Result: (true, cost, "charged"));
         }, ct);
 
-        if (result.Status == "charged" && notifyLog is not null)
+        if (notifyLog is not null)
             _usage?.Notify(notifyLog);
-        else if (result.Status == "insufficient_balance" && telemetry is not null)
-        {
-            telemetry.Cost = cost;
-            telemetry.BillingStatus = "insufficient_balance";
-            _usage?.Record(telemetry);
-        }
 
         return result;
-    }
-
-    private async Task<T> ExecuteSqliteTxAsync<T>(
-        Func<AppDbContext, Task<(bool Commit, T Result)>> work, CancellationToken ct)
-    {
-        const int maxAttempts = 12;
-        for (var attempt = 0; ; attempt++)
-        {
-            await using var db = await _dbf.CreateDbContextAsync(ct);
-            if (db.Database.IsSqlite())
-            {
-                try { await db.Database.ExecuteSqlRawAsync("PRAGMA busy_timeout = 5000;", ct); }
-                catch { /* ignore on non-file/mock */ }
-            }
-
-            try
-            {
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-                var (commit, result) = await work(db);
-                if (commit)
-                    await tx.CommitAsync(ct);
-                else
-                    await tx.RollbackAsync(ct);
-                return result;
-            }
-            catch (Exception ex) when (attempt < maxAttempts - 1 && IsRetryableTxException(ex))
-            {
-                await Task.Delay(10 + Random.Shared.Next(5, 25), ct);
-            }
-        }
-    }
-
-    private static bool IsRetryableTxException(Exception ex)
-    {
-        if (ex is DbUpdateException dbe && dbe.InnerException is SqliteException se && se.SqliteErrorCode is 5 or 6 or 19)
-            return true;
-        if (ex is SqliteException se2 && se2.SqliteErrorCode is 5 or 6 or 19)
-            return true;
-        // Concurrent calls sharing a single in-memory SqliteConnection in unit tests
-        // can raise InvalidOperationException ("does not support nested transactions").
-        if (ex is InvalidOperationException ioe &&
-            ioe.Message.Contains("transaction", StringComparison.OrdinalIgnoreCase))
-            return true;
-        return false;
     }
 }

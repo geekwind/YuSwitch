@@ -3,6 +3,7 @@
 @inject HttpClient Http
 @inject IJSRuntime Js
 @inject RealtimeNotificationService Notifications
+@inject RealtimeCircuit Live
 @using YuSwitch.Services
 @implements IDisposable
 
@@ -147,6 +148,7 @@ else
     private bool autoRefresh = true;
     private string? _circuitId;
     private bool disposed;
+    private bool applyingLogs, reloadPending;
     private Action<Services.NotificationContext?>? _refreshCallback;
 
     protected override async Task OnInitializedAsync()
@@ -160,39 +162,43 @@ else
         // expanded row on every event).
         _refreshCallback = (context) => InvokeAsync(async () =>
         {
-            if (!autoRefresh || context is null) return;
-
-            if (context.NewLogs is not { Count: > 0 } batch)
+            if (disposed || !Live.Connected || !autoRefresh || context is null) return;
+            // A slow browser may take several broadcast windows to answer.
+            // Keep one pending refresh, never a growing list of JS calls.
+            if (applyingLogs) { reloadPending = true; return; }
+            applyingLogs = true;
+            try
             {
-                // Legacy signal-only notification (no rows attached): fall back
-                // to a silent re-query.
-                if (ShouldRefresh(context))
+                if (context.NewLogs is { Count: > 0 } batch)
                 {
-                    await LoadAsync();
-                    StateHasChanged();
+                    var nearTop = page == 0 && await IsNearTopAsync();
+                    if (disposed || !Live.Connected || !autoRefresh) return;
+                    var matching = batch.Where(MatchesFilter).ToList();
+                    if (matching.Count > 0)
+                    {
+                        if (nearTop && page == 0 && !refreshing && !loadError)
+                            PrependRows(matching);
+                        else
+                        {
+                            pendingNew += matching.Count;
+                            StateHasChanged();
+                        }
+                    }
                 }
-                return;
-            }
+                else if (context.RequiresReload || ShouldRefresh(context))
+                    reloadPending = true;
 
-            var nearTop = page == 0 && await IsNearTopAsync();
-            if (!autoRefresh) return;
-            var matching = batch.Where(MatchesFilter).ToList();
-            if (matching.Count == 0) return;
-
-            if (nearTop && page == 0 && !refreshing && !loadError)
-            {
-                PrependRows(matching);
+                while (reloadPending && !disposed && Live.Connected && autoRefresh)
+                {
+                    reloadPending = false;
+                    await LoadAsync();
+                    if (!disposed && Live.Connected) StateHasChanged();
+                }
             }
-            else
-            {
-                // Far down the list or on another page — keep the viewport
-                // still and let the user jump when they want.
-                pendingNew += matching.Count;
-                StateHasChanged();
-            }
+            finally { applyingLogs = false; }
         });
 
-        Notifications.Subscribe(_circuitId, "new-log", _refreshCallback);
+        Live.Subscribe(_circuitId, "new-log", _refreshCallback);
         await LoadAsync();
     }
 
@@ -218,7 +224,7 @@ else
     /// instead of prepend) if the JS helper is unavailable.</summary>
     private async Task<bool> IsNearTopAsync()
     {
-        try { return await Js.InvokeAsync<bool>("egIsNearTop", 160); }
+        try { return await Js.InvokeAsync<bool>("egIsNearTop", TimeSpan.FromSeconds(2), 160); }
         catch { return false; }
     }
 
@@ -329,7 +335,7 @@ else
         disposed = true;
         if (!string.IsNullOrEmpty(_circuitId))
         {
-            Notifications.Unsubscribe(_circuitId, "new-log");
+            Live.Unsubscribe(_circuitId, "new-log");
             Notifications.UnsubscribeAll(_circuitId);
         }
     }

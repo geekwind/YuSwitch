@@ -92,7 +92,9 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
             throw new UpstreamException(resp.StatusCode, body);
 
         var ar = JsonSerializer.Deserialize<AnthropicResponse>(body, JsonOpts)
-                 ?? throw new UpstreamException(resp.StatusCode, "empty response");
+                 ?? throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, "empty response");
+        if (ar.Type == "error" || (ar.Content is not { Count: > 0 } && ar.StopReason is null))
+            throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, body);
         var chat = AnthropicToChat(ar, request);
         return chat;
     }
@@ -134,6 +136,7 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
         // space counts only tool calls, not text blocks).
         var blockToToolIndex = new Dictionary<int, int>();
         int nextToolIndex = 0;
+        bool finished = false;
 
         // ReadLineAsync-until-null only: StreamReader.EndOfStream does a SYNC
         // blocking read when its buffer is empty (i.e. between every two SSE
@@ -246,7 +249,10 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
                         }
                     }
                     break;
+                case "message_stop":
+                    yield break;
                 case "message_delta":
+                    finished = true;
                     // Carries the final stop_reason and usage. OpenAI clients
                     // need finish_reason ("tool_calls" triggers tool execution).
                     string? finishReason = null;
@@ -326,6 +332,8 @@ public class ClaudeProvider : IProvider, ISupportsTools, ISupportsVision, ISuppo
                         data);
             }
         }
+        if (!finished)
+            throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, "incomplete message stream");
     }
 
     // --- outbound: unified ChatRequest -> Anthropic Messages request ---

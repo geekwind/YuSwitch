@@ -212,9 +212,8 @@ public class UpdateService
         }
     }
 
-    /// <summary>Reconstruct the original command line minus internal control
-    /// flags, then append the flags that make Program.cs do the swap.</summary>
-    private static IEnumerable<string> BuildStageLaunchArgs(string stageDir, string installAt)
+    /// <summary>Preserve the configured DB, bind address and headless mode on relaunch.</summary>
+    internal static IEnumerable<string> OriginalLaunchArgs()
     {
         var args = Environment.GetCommandLineArgs();
         for (var i = 1; i < args.Length; i++)
@@ -232,8 +231,18 @@ public class UpdateService
             }
             yield return a;
         }
+    }
+
+    internal static IEnumerable<string> RestartArgs()
+    {
+        foreach (var arg in OriginalLaunchArgs()) yield return arg;
         yield return FlagRestartOf;
         yield return Environment.ProcessId.ToString();
+    }
+
+    private static IEnumerable<string> BuildStageLaunchArgs(string stageDir, string installAt)
+    {
+        foreach (var arg in RestartArgs()) yield return arg;
         yield return FlagInstallSelf;
         yield return FlagStage;
         yield return stageDir;

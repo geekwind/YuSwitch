@@ -56,14 +56,11 @@ public static class ResponsesEndpoints
 
         var apiKeyName = ctx.Items["ApiKeyName"] as string ?? "";
         var key = ctx.Items["ApiKeyEntity"] as YuSwitch.Data.Entities.ApiKeyEntity;
-        var preflight = await billing.PreflightAsync(key, ct);
-        if (!preflight.Allowed)
-            return Error(402, preflight.Error ?? "insufficient balance", "insufficient_quota");
-
         var idem = BillingService.CreateContext(ctx.Request, "POST /v1/responses", rawBody);
         ctx.Response.Headers["X-Request-Id"] = idem.TraceRequestId;
-        var decision = await billing.BeginRequestAsync(
-            key, idem.BillingId, idem.IsClientIdempotencyKey, idem.RequestHash, idem.TraceRequestId, ct);
+        var decision = await billing.PrepareRequestAsync(key, idem, ct);
+        if (decision.Kind == "denied")
+            return Error(402, decision.ErrorMessage ?? "insufficient balance", "insufficient_quota");
         if (decision.Kind == "conflict")
             return Error(409, decision.ErrorMessage ?? "idempotency conflict", "idempotency_conflict");
         if (decision.Kind == "replay")
@@ -130,15 +127,15 @@ public static class ResponsesEndpoints
         if (key?.UserId is not null)
         {
             var msg = resp.Choices.FirstOrDefault()?.Message;
-            var billUsage = resp.Usage ?? BillingService.EstimateChatUsage(chatReq, msg?.Content, msg?.ReasoningContent);
+            var billUsage = BillingService.ReportedUsage(resp.Usage) ?? BillingService.EstimateChatUsage(chatReq, msg?.Content, msg?.ReasoningContent);
             var charge = await billing.ChargeAsync(
                 key, chatReq.ClientModel, billUsage, config,
                 idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
                 responseJson, "application/json", 200, chatReq.LastUsageLog, CancellationToken.None);
             if (!charge.Charged && charge.Status == "conflict")
                 return Error(409, "idempotency key already used with different request content", "idempotency_conflict");
-            if (!charge.Charged && charge.Status == "insufficient_balance")
-                return Error(402, "insufficient balance", "insufficient_quota");
+            if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } denial)
+                return Error(402, denial, "insufficient_quota");
         }
         return new StatusTextResult(responseJson, "application/json", 200);
     }
@@ -507,7 +504,6 @@ public static class ResponsesEndpoints
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None); return Results.Empty; }
         catch (Exception ex) { await billing.MarkFailedAsync(key, idem.BillingId, idem.IsClientIdempotencyKey, CancellationToken.None); return Error(500, ex.Message, "server_error"); }
 
-        await SseWriter.StartSseAsync(ctx.Response);
 
         var responseId = "resp_" + Guid.NewGuid().ToString("N");
         var createdAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -558,6 +554,7 @@ public static class ResponsesEndpoints
 
         try
         {
+            await SseWriter.StartSseAsync(ctx.Response);
             await Emit("response.created", new
             {
                 type = "response.created", sequence_number = seq++,
@@ -668,19 +665,26 @@ public static class ResponsesEndpoints
                 completedItems.Add(item);
             }
 
+            if (key?.UserId is not null)
+            {
+                var billUsage = BillingService.ReportedUsage(usage) ?? BillingService.EstimateChatUsage(chatReq, textBuf.ToString(), rsBuf.ToString());
+                var charge = await billing.ChargeAsync(
+                    key, chatReq.ClientModel, billUsage, config,
+                    idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
+                    telemetry: chatReq.LastUsageLog, ct: CancellationToken.None);
+                if (!charge.Charged && BillingService.RejectionMessage(charge.Status) is { } message)
+                {
+                    var failed = BuildResponseObject(responseId, createdAt, "failed", req, completedItems, null,
+                        error: new { code = "insufficient_quota", message });
+                    await Emit("response.failed", new { type = "response.failed", sequence_number = seq++, response = failed });
+                    return Results.Empty;
+                }
+            }
             await Emit("response.completed", new
             {
                 type = "response.completed", sequence_number = seq++,
                 response = BuildResponseObject(responseId, createdAt, "completed", req, completedItems, UsageObject(usage)),
             });
-            if (key?.UserId is not null)
-            {
-                var billUsage = usage ?? BillingService.EstimateChatUsage(chatReq, textBuf.ToString(), rsBuf.ToString());
-                await billing.ChargeAsync(
-                    key, chatReq.ClientModel, billUsage, config,
-                    idem.BillingId, idem.RequestHash, idem.TraceRequestId, true,
-                    telemetry: chatReq.LastUsageLog, ct: CancellationToken.None);
-            }
             await ctx.Response.Body.FlushAsync(ct);
             return Results.Empty;
         }

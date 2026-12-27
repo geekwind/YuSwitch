@@ -30,8 +30,9 @@ public class NotificationContext
     public string? Provider { get; set; }
     public Dictionary<string, string>? Metadata { get; set; }
 
-    /// <summary>Rows that arrived during the debounce window (oldest → newest).
-    /// Set on flushed "new-log" notifications; null for signal-only events.</summary>
+    /// <summary>Reload persisted data after overflow or reconnection.</summary>
+    public bool RequiresReload { get; set; }
+    /// <summary>Rows from the current notification window, oldest first.</summary>
     public List<NewLogItem>? NewLogs { get; set; }
 }
 
@@ -45,17 +46,13 @@ public class RealtimeNotificationService
 
     public RealtimeNotificationService(ILogger<RealtimeNotificationService>? log = null) => _log = log;
 
-    private readonly ConcurrentDictionary<string, HashSet<string>> _subscriptions = new();
+    private readonly Dictionary<string, HashSet<string>> _subscriptions = new();
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, Action<NotificationContext?>>> _callbacks = new();
     private readonly ConcurrentDictionary<string, DateTime> _lastBroadcastTime = new();
-    // Debounce state: at most ONE delayed flush task per message type. Late
-    // broadcasts within the window just move _lastBroadcastTime and enqueue
-    // their context — no per-call Timer allocation/disposal on the hot path.
-    private readonly ConcurrentDictionary<string, byte> _flushPending = new();
-    // Contexts queued during the current window. A queue (not a single slot):
-    // flushed payloads must carry EVERY row that arrived, not just the last one
-    // — live views prepend them one by one.
-    private readonly ConcurrentDictionary<string, ConcurrentQueue<NotificationContext?>> _pendingBatch = new();
+    // Fixed windows keep updating live pages even when requests never pause.
+    // Only UI payloads are capped. On overflow subscribers re-query persisted rows.
+    private const int MaxBatchLogs = 500;
+    private readonly Dictionary<string, NotificationContext> _pending = new();
 
     private const int DefaultDebounceMs = 500;
 
@@ -113,146 +110,88 @@ public class RealtimeNotificationService
         if (string.IsNullOrEmpty(connectionId) || string.IsNullOrEmpty(messageType))
             return;
 
-        _subscriptions.AddOrUpdate(connectionId,
-            new HashSet<string> { messageType },
-            (key, existing) =>
-            {
-                lock (existing) { existing.Add(messageType); }
-                return existing;
-            });
-
-        if (callback != null)
+        lock (_subscriptions)
         {
-            _callbacks.AddOrUpdate(messageType,
-                new ConcurrentDictionary<string, Action<NotificationContext?>>(StringComparer.Ordinal),
-                (key, existing) => existing);
-
-            _callbacks[messageType].AddOrUpdate(connectionId, callback, (k, v) => callback);
+            if (!_subscriptions.TryGetValue(connectionId, out var types))
+                _subscriptions[connectionId] = types = new();
+            types.Add(messageType);
+            if (callback != null)
+                _callbacks.GetOrAdd(messageType, _ => new(StringComparer.Ordinal))[connectionId] = callback;
         }
     }
 
     public void Unsubscribe(string connectionId, string messageType)
     {
-        if (string.IsNullOrEmpty(connectionId))
-            return;
-
-        if (_subscriptions.TryGetValue(connectionId, out var types))
+        if (string.IsNullOrEmpty(connectionId) || string.IsNullOrEmpty(messageType)) return;
+        lock (_subscriptions)
         {
-            lock (types) { types.Remove(messageType); }
-        }
-
-        if (!string.IsNullOrEmpty(messageType) && _callbacks.TryGetValue(messageType, out var cbs))
-        {
-            cbs.TryRemove(connectionId, out _);
+            if (_subscriptions.TryGetValue(connectionId, out var types))
+            {
+                types.Remove(messageType);
+                if (types.Count == 0) _subscriptions.Remove(connectionId);
+            }
+            if (_callbacks.TryGetValue(messageType, out var callbacks))
+                callbacks.TryRemove(connectionId, out _);
         }
     }
 
     public void UnsubscribeAll(string connectionId)
     {
-        if (string.IsNullOrEmpty(connectionId))
-            return;
-
-        if (_subscriptions.TryRemove(connectionId, out var types))
+        if (string.IsNullOrEmpty(connectionId)) return;
+        lock (_subscriptions)
         {
-            lock (types)
-            {
-                foreach (var messageType in types)
-                {
-                    if (_callbacks.TryGetValue(messageType, out var cbs))
-                    {
-                        cbs.TryRemove(connectionId, out _);
-                    }
-                }
-            }
+            if (_subscriptions.Remove(connectionId, out var types))
+                foreach (var type in types)
+                    if (_callbacks.TryGetValue(type, out var callbacks))
+                        callbacks.TryRemove(connectionId, out _);
         }
 
         // Also clean up cross-tab sync registration
         lock (_logTabs) RemoveLogTab(connectionId);
     }
 
-    /// <summary>
-    /// Broadcast with context for smart filtering. Debounced per message type:
-    /// bursts collapse into a single flush carrying every context queued during
-    /// the window (see <see cref="MergeBatch"/>).
-    /// </summary>
     public void Broadcast(string messageType, NotificationContext? context = null, int debounceMs = DefaultDebounceMs)
     {
-        if (string.IsNullOrEmpty(messageType))
-            return;
+        if (string.IsNullOrEmpty(messageType)) return;
 
         _lastBroadcastTime[messageType] = DateTime.UtcNow;
-        _pendingBatch.GetOrAdd(messageType, _ => new ConcurrentQueue<NotificationContext?>()).Enqueue(context);
+        if (!_callbacks.TryGetValue(messageType, out var callbacks) || callbacks.IsEmpty) return;
 
-        // A flush task is already waiting for this type — it will pick up the
-        // updated time/queue above. Only the first broadcast in a window
-        // schedules one.
-        if (!_flushPending.TryAdd(messageType, 0))
-            return;
-
-        _ = Task.Run(async () =>
+        bool schedule;
+        lock (_pending)
         {
-            try
+            schedule = !_pending.TryGetValue(messageType, out var batch);
+            if (batch is null) _pending[messageType] = batch = new();
+            if (context is not null)
             {
-                while (true)
+                batch.Model = context.Model;
+                batch.Service = context.Service;
+                batch.Provider = context.Provider;
+                batch.Metadata = context.Metadata;
+                if (context.NewLogs is { Count: > 0 } rows && !batch.RequiresReload)
                 {
-                    await Task.Delay(debounceMs);
-                    var last = _lastBroadcastTime.TryGetValue(messageType, out var t) ? t : DateTime.MinValue;
-                    if ((DateTime.UtcNow - last).TotalMilliseconds >= debounceMs - 50)
-                        break;
+                    if (rows.Count > MaxBatchLogs - (batch.NewLogs?.Count ?? 0))
+                    {
+                        batch.NewLogs = null;
+                        batch.RequiresReload = true;
+                    }
+                    else (batch.NewLogs ??= new()).AddRange(rows);
                 }
-                // Clear the gate BEFORE draining: a broadcast landing in between
-                // then schedules a fresh flush instead of assuming this one
-                // covers it, so a late context can never be stranded.
-                _flushPending.TryRemove(messageType, out _);
-                _pendingBatch.TryRemove(messageType, out var queue);
-                var merged = MergeBatch(queue);
-                if (merged is not null)
-                    InvokeCallbacks(messageType, merged);
             }
-            finally
-            {
-                _flushPending.TryRemove(messageType, out _);
-            }
-        });
+        }
+        if (schedule) _ = FlushAsync(messageType, debounceMs);
     }
 
-    /// <summary>
-    /// Upper bound on rows carried by one flushed batch. A sustained burst can't
-    /// grow the payload without limit; the oldest rows are dropped because live
-    /// views only ever prepend the newest ones.
-    /// </summary>
-    private const int MaxBatchLogs = 500;
-
-    /// <summary>
-    /// Collapse the contexts queued during a debounce window into one. Scalar
-    /// fields come from the newest context (existing consumers read them as
-    /// "what just happened"), while NewLogs is the concatenation of every
-    /// window entry in arrival order.
-    /// </summary>
-    private static NotificationContext? MergeBatch(ConcurrentQueue<NotificationContext?>? queue)
+    private async Task FlushAsync(string messageType, int delay)
     {
-        if (queue is null || queue.IsEmpty)
-            return null;
-
-        var queued = queue.ToArray();
-        var latest = queued.LastOrDefault(c => c is not null);
-
-        List<NewLogItem>? logs = null;
-        foreach (var c in queued)
+        await Task.Delay(Math.Max(0, delay)).ConfigureAwait(false);
+        NotificationContext batch;
+        lock (_pending)
         {
-            if (c?.NewLogs is { Count: > 0 } items)
-                (logs ??= new()).AddRange(items);
+            batch = _pending[messageType];
+            _pending.Remove(messageType);
         }
-
-        if (logs is not null && logs.Count > MaxBatchLogs)
-            logs.RemoveRange(0, logs.Count - MaxBatchLogs);
-
-        if (latest is null)
-            return logs is null ? null : new NotificationContext { NewLogs = logs };
-
-        if (logs is not null)
-            latest.NewLogs = logs;
-        return latest;
+        InvokeCallbacks(messageType, batch);
     }
 
     /// <summary>
@@ -288,8 +227,8 @@ public class RealtimeNotificationService
         if (string.IsNullOrEmpty(connectionId) || string.IsNullOrEmpty(messageType))
             return false;
 
-        return _subscriptions.TryGetValue(connectionId, out var types) &&
-               types.Contains(messageType);
+        lock (_subscriptions)
+            return _subscriptions.TryGetValue(connectionId, out var types) && types.Contains(messageType);
     }
 
     public int SubscriberCount(string messageType)
@@ -297,10 +236,8 @@ public class RealtimeNotificationService
         if (string.IsNullOrEmpty(messageType))
             return 0;
 
-        return _subscriptions.Values.Count(types =>
-        {
-            lock (types) { return types.Contains(messageType); }
-        });
+        lock (_subscriptions)
+            return _subscriptions.Values.Count(types => types.Contains(messageType));
     }
 
     public DateTime? GetLastBroadcastTime(string messageType)

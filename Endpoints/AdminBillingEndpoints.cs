@@ -624,6 +624,22 @@ internal static class AdminBillingEndpoints
         decimal AvgSalePer1MCny,
         decimal AvgUpstreamPer1MCny);
 
+    private sealed class ProfitTotals
+    {
+        public int Count;
+        public long Tokens, Revenue, Upstream, SubscriptionValue;
+        public long Profit => Revenue - Upstream;
+
+        public void Add(int tokens, long cost, long upstream, bool subscription)
+        {
+            Count++;
+            Tokens += tokens;
+            Revenue += cost;
+            Upstream += upstream;
+            if (subscription) SubscriptionValue += cost;
+        }
+    }
+
     private static async Task<IResult> GetProfitStats(
         [FromQuery] int? hours,
         [FromQuery] string? service,
@@ -657,30 +673,15 @@ internal static class AdminBillingEndpoints
             q = q.Where(l => l.BillingType == bt);
         }
 
-        var rows = await q
-            .OrderByDescending(l => l.Id)
+        // Stream one consistent snapshot into bounded per-dimension aggregates.
+        // No full-history lists, repeated GroupBy buffers or per-call DTOs.
+        var rows = q.OrderByDescending(l => l.Id)
             .Select(l => new
             {
-                l.Id,
-                l.Timestamp,
-                l.ServiceName,
-                l.Model,
-                l.UserId,
-                l.GroupId,
-                l.GroupName,
-                l.BillingType,
-                l.PromptTokens,
-                l.CompletionTokens,
-                l.TotalTokens,
-                l.CacheCreationTokens,
-                l.CacheReadTokens,
-                l.Cost,
-                l.BaseCost,
-                l.UpstreamCost,
-                l.RateMultiplier,
-                l.ServiceCostMultiplier,
-            })
-            .ToListAsync(ct);
+                l.Id, l.Timestamp, l.ServiceName, l.Model, l.UserId, l.GroupId,
+                l.GroupName, l.BillingType, l.TotalTokens, l.Cost, l.BaseCost,
+                l.UpstreamCost, l.RateMultiplier, l.ServiceCostMultiplier
+            }).AsAsyncEnumerable();
 
         // Cash paid for subscription plans in the same window
         var subLedgerQ = db.CreditLedger.AsNoTracking()
@@ -708,10 +709,51 @@ internal static class AdminBillingEndpoints
         long totalTokens = 0, lossAmount = 0;
         int balanceCount = 0, subCount = 0, lossCount = 0, equalCostCount = 0;
 
-        foreach (var r in rows)
+        var services = new Dictionary<string, ProfitTotals>();
+        var models = new Dictionary<string, ProfitTotals>();
+        var groups = new Dictionary<(int? Id, string Name), ProfitTotals>();
+        var users = new Dictionary<int, ProfitTotals>();
+        var periods = new SortedDictionary<DateTime, ProfitTotals>();
+        var losses = new List<object>(20);
+        var nonLosses = new List<object>(20);
+        bool hourlyBucket = h is > 0 and <= 48;
+
+        static ProfitTotals Bucket<TKey>(IDictionary<TKey, ProfitTotals> map, TKey key) where TKey : notnull
         {
+            if (!map.TryGetValue(key, out var value)) map[key] = value = new();
+            return value;
+        }
+
+        await foreach (var r in rows.WithCancellation(ct))
+        {
+            var subscription = string.Equals(r.BillingType, "subscription", StringComparison.OrdinalIgnoreCase);
+            void Add(ProfitTotals totals) => totals.Add(r.TotalTokens, r.Cost, r.UpstreamCost, subscription);
+            Add(Bucket(services, string.IsNullOrWhiteSpace(r.ServiceName) ? "(未知服务商)" : r.ServiceName));
+            Add(Bucket(models, string.IsNullOrWhiteSpace(r.Model) ? "(未知模型)" : r.Model));
+            Add(Bucket(groups, (r.GroupId, string.IsNullOrWhiteSpace(r.GroupName) ? "(默认/未分组)" : r.GroupName)));
+            if (r.UserId is int userId) Add(Bucket(users, userId));
+            Add(Bucket(periods, hourlyBucket ? r.Timestamp.Date.AddHours(r.Timestamp.Hour) : r.Timestamp.Date));
+
+            // Rows arrive newest first. Losses have priority over other calls.
+            var recent = r.Cost < r.UpstreamCost ? losses : nonLosses;
+            if (recent.Count < 20)
+            {
+                userMap.TryGetValue(r.UserId ?? 0, out var u);
+                recent.Add(new
+                {
+                    r.Id,
+                    Timestamp = DateTime.SpecifyKind(r.Timestamp, DateTimeKind.Local),
+                    r.ServiceName, r.Model,
+                    UserEmail = u?.Email ?? "",
+                    r.GroupName, r.BillingType, r.TotalTokens, r.Cost, r.BaseCost, r.UpstreamCost,
+                    Profit = r.Cost - r.UpstreamCost,
+                    MarginPct = MarginPct(r.Cost - r.UpstreamCost, r.Cost),
+                    r.RateMultiplier, r.ServiceCostMultiplier,
+                });
+            }
+
             totalTokens += r.TotalTokens;
-            if (string.Equals(r.BillingType, "subscription", StringComparison.OrdinalIgnoreCase))
+            if (subscription)
             {
                 subCount++;
                 subUsageValue += r.Cost;
@@ -748,161 +790,61 @@ internal static class AdminBillingEndpoints
                 ? decimal.Round((BillingPrecision.ToCny(atomicCny) / tokens) * 1_000_000m, 4, MidpointRounding.AwayFromZero)
                 : 0m;
 
-        ProfitAggregate BuildAgg(
-            string key,
-            IEnumerable<(int Tokens, long Cost, long UpstreamCost)> items,
-            decimal? costMult = null)
-        {
-            int count = 0;
-            long toks = 0, rev = 0, up = 0;
-            foreach (var it in items)
-            {
-                count++;
-                toks += it.Tokens;
-                rev += it.Cost;
-                up += it.UpstreamCost;
-            }
-            var profit = rev - up;
-            return new ProfitAggregate(
-                key, count, toks, rev, up, profit,
-                MarginPct(profit, rev),
-                costMult,
-                Per1MCny(rev, toks),
-                Per1MCny(up, toks));
-        }
+        static ProfitAggregate BuildAgg(string key, ProfitTotals totals, decimal? costMult = null) =>
+            new(key, totals.Count, totals.Tokens, totals.Revenue, totals.Upstream, totals.Profit,
+                MarginPct(totals.Profit, totals.Revenue), costMult,
+                Per1MCny(totals.Revenue, totals.Tokens), Per1MCny(totals.Upstream, totals.Tokens));
 
-        var byService = rows
-            .GroupBy(r => string.IsNullOrWhiteSpace(r.ServiceName) ? "(未知服务商)" : r.ServiceName)
-            .Select(g => BuildAgg(
-                g.Key,
-                g.Select(x => (x.TotalTokens, x.Cost, x.UpstreamCost)),
+        var byService = services.Select(g => BuildAgg(g.Key, g.Value,
                 serviceMultMap.TryGetValue(g.Key, out var cm) ? cm : null))
-            .OrderByDescending(x => x.Profit)
-            .ToList();
+            .OrderByDescending(x => x.Profit).ToList();
+        var byModel = models.Select(g => BuildAgg(g.Key, g.Value))
+            .OrderByDescending(x => x.Profit).ToList();
 
-        var byModel = rows
-            .GroupBy(r => string.IsNullOrWhiteSpace(r.Model) ? "(未知模型)" : r.Model)
-            .Select(g => BuildAgg(
-                g.Key,
-                g.Select(x => (x.TotalTokens, x.Cost, x.UpstreamCost))))
-            .OrderByDescending(x => x.Profit)
-            .ToList();
+        var groupTypes = groupList.ToDictionary(g => g.Id, g => g.SubscriptionType);
+        var byGroup = groups.Select(g => new
+        {
+            GroupId = g.Key.Id,
+            GroupName = g.Key.Name,
+            SubscriptionType = g.Key.Id is int id ? groupTypes.GetValueOrDefault(id) ?? "standard" : "standard",
+            Requests = g.Value.Count,
+            TotalTokens = g.Value.Tokens,
+            BilledValue = g.Value.Revenue,
+            UpstreamCost = g.Value.Upstream,
+            g.Value.Profit,
+            MarginPct = MarginPct(g.Value.Profit, g.Value.Revenue),
+        }).OrderByDescending(x => x.Profit).ToList();
 
-        var byGroup = rows
-            .GroupBy(r => new { r.GroupId, Name = string.IsNullOrWhiteSpace(r.GroupName) ? "(默认/未分组)" : r.GroupName })
+        var byUser = users.OrderByDescending(g => g.Value.Profit).Take(50)
             .Select(g =>
             {
-                long rev = 0, up = 0, toks = 0;
-                int cnt = 0;
-                foreach (var x in g) { cnt++; toks += x.TotalTokens; rev += x.Cost; up += x.UpstreamCost; }
-                var prof = rev - up;
-                var meta = g.Key.GroupId is int idVal ? groupList.FirstOrDefault(gr => gr.Id == idVal) : null;
-                return new
-                {
-                    g.Key.GroupId,
-                    GroupName = g.Key.Name,
-                    SubscriptionType = meta?.SubscriptionType ?? "standard",
-                    Requests = cnt,
-                    TotalTokens = toks,
-                    BilledValue = rev,
-                    UpstreamCost = up,
-                    Profit = prof,
-                    MarginPct = MarginPct(prof, rev),
-                };
-            })
-            .OrderByDescending(x => x.Profit)
-            .ToList();
-
-        var byUser = rows
-            .Where(r => r.UserId is not null)
-            .GroupBy(r => r.UserId!.Value)
-            .Select(g =>
-            {
-                long balRev = 0, subVal = 0, up = 0, toks = 0;
-                int cnt = 0;
-                foreach (var x in g)
-                {
-                    cnt++;
-                    toks += x.TotalTokens;
-                    up += x.UpstreamCost;
-                    if (string.Equals(x.BillingType, "subscription", StringComparison.OrdinalIgnoreCase))
-                        subVal += x.Cost;
-                    else
-                        balRev += x.Cost;
-                }
-                var rev = balRev + subVal;
-                var prof = rev - up;
                 userMap.TryGetValue(g.Key, out var u);
                 return new
                 {
                     UserId = g.Key,
                     Email = u?.Email ?? $"user#{g.Key}",
                     Username = u?.Username ?? "",
-                    Requests = cnt,
-                    TotalTokens = toks,
-                    BalanceRevenue = balRev,
-                    SubscriptionUsageValue = subVal,
-                    BilledValue = rev,
-                    UpstreamCost = up,
-                    Profit = prof,
-                    MarginPct = MarginPct(prof, rev),
+                    Requests = g.Value.Count,
+                    TotalTokens = g.Value.Tokens,
+                    BalanceRevenue = g.Value.Revenue - g.Value.SubscriptionValue,
+                    SubscriptionUsageValue = g.Value.SubscriptionValue,
+                    BilledValue = g.Value.Revenue,
+                    UpstreamCost = g.Value.Upstream,
+                    g.Value.Profit,
+                    MarginPct = MarginPct(g.Value.Profit, g.Value.Revenue),
                 };
-            })
-            .OrderByDescending(x => x.Profit)
-            .Take(50)
-            .ToList();
+            }).ToList();
 
-        var hourlyBucket = h is > 0 and <= 48;
-        var timeline = rows
-            .GroupBy(r => hourlyBucket
-                ? new DateTime(r.Timestamp.Year, r.Timestamp.Month, r.Timestamp.Day, r.Timestamp.Hour, 0, 0)
-                : new DateTime(r.Timestamp.Year, r.Timestamp.Month, r.Timestamp.Day))
-            .OrderBy(g => g.Key)
-            .Select(g =>
-            {
-                long rev = 0, up = 0;
-                int cnt = 0;
-                foreach (var x in g) { cnt++; rev += x.Cost; up += x.UpstreamCost; }
-                var prof = rev - up;
-                return new
-                {
-                    Bucket = hourlyBucket ? g.Key.ToString("MM-dd HH:00") : g.Key.ToString("yyyy-MM-dd"),
-                    Requests = cnt,
-                    BilledValue = rev,
-                    UpstreamCost = up,
-                    Profit = prof,
-                };
-            })
-            .ToList();
+        var timeline = periods.Select(g => new
+        {
+            Bucket = hourlyBucket ? g.Key.ToString("MM-dd HH:00") : g.Key.ToString("yyyy-MM-dd"),
+            Requests = g.Value.Count,
+            BilledValue = g.Value.Revenue,
+            UpstreamCost = g.Value.Upstream,
+            g.Value.Profit,
+        }).ToList();
 
-        var recentMarginCalls = rows
-            .Select(r =>
-            {
-                var prof = r.Cost - r.UpstreamCost;
-                userMap.TryGetValue(r.UserId ?? 0, out var u);
-                return new
-                {
-                    r.Id,
-                    Timestamp = DateTime.SpecifyKind(r.Timestamp, DateTimeKind.Local),
-                    r.ServiceName,
-                    r.Model,
-                    UserEmail = u?.Email ?? "",
-                    r.GroupName,
-                    r.BillingType,
-                    r.TotalTokens,
-                    r.Cost,
-                    r.BaseCost,
-                    r.UpstreamCost,
-                    Profit = prof,
-                    MarginPct = MarginPct(prof, r.Cost),
-                    r.RateMultiplier,
-                    r.ServiceCostMultiplier,
-                };
-            })
-            .OrderBy(x => x.Profit < 0 ? 0 : 1)
-            .ThenByDescending(x => x.Id)
-            .Take(20)
-            .ToList();
+        var recentMarginCalls = losses.Concat(nonLosses).Take(20).ToList();
 
         var filterOptions = new
         {
@@ -916,7 +858,7 @@ internal static class AdminBillingEndpoints
             Hours = h,
             Summary = new
             {
-                Requests = rows.Count,
+                Requests = balanceCount + subCount,
                 BalanceRequests = balanceCount,
                 SubscriptionRequests = subCount,
                 TotalTokens = totalTokens,

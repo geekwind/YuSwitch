@@ -26,12 +26,11 @@ public class UsageService : IDisposable
     {
         _dbf = dbf; _log = log; _settings = settings;
         _notifications = notifications;
-        // Bounded + DropOldest: if SQLite stalls (locked DB, dead disk) the
-        // queue sacrifices the oldest log lines instead of growing without
-        // limit — usage logs are diagnostics, not billing-grade records.
+        // Apply asynchronous backpressure if SQLite falls behind. Charged
+        // requests bypass this queue and commit with the debit itself.
         _ch = Channel.CreateBounded<UsageLogEntity>(new BoundedChannelOptions(10_000)
         {
-            FullMode = BoundedChannelFullMode.DropOldest,
+            FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
         });
         _drainTask = Task.Run(DrainAsync);
@@ -87,11 +86,7 @@ public class UsageService : IDisposable
             _log.LogInformation("retention cleanup deleted {N} usage-log rows older than {Days}d", deleted, days);
     }
 
-    public void Record(UsageLogEntity entry)
-    {
-        // Publish only persisted rows so live views and paged queries use the same ID.
-        _ch.Writer.TryWrite(entry);
-    }
+    public ValueTask RecordAsync(UsageLogEntity entry) => _ch.Writer.WriteAsync(entry);
 
     public void Notify(UsageLogEntity entry)
     {
@@ -116,58 +111,37 @@ public class UsageService : IDisposable
 
     private async Task DrainAsync()
     {
-        var consecutiveFailures = 0;
-        await foreach (var e in _ch.Reader.ReadAllAsync())
+        var batch = new List<UsageLogEntity>(128);
+        while (await _ch.Reader.WaitToReadAsync())
         {
-            try
+            batch.Clear();
+            while (batch.Count < 128 && _ch.Reader.TryRead(out var entry))
+                batch.Add(entry);
+
+            // Only unbilled attempts enter the channel. An upstream error and
+            // its successful retry must remain separate even with the same key.
+            for (var attempt = 0; ; attempt++)
             {
-                await using var db = await _dbf.CreateDbContextAsync();
-                // BillingService writes charged rows synchronously in its SQLite
-                // transaction. GatewayService may enqueue the same request's
-                // observability row later, so (ApiKeyId, IdempotencyKey) is the
-                // deduplication key. Merge observability fields into the durable
-                // billing row instead of inserting a second UsageLogs entry.
-                if (e.ApiKeyId is int apiKeyId && !string.IsNullOrEmpty(e.IdempotencyKey))
+                try
                 {
-                    var billed = await db.UsageLogs.FirstOrDefaultAsync(
-                        x => x.ApiKeyId == apiKeyId && x.IdempotencyKey == e.IdempotencyKey);
-                    if (billed is not null)
-                    {
-                        billed.UpstreamModel = e.UpstreamModel;
-                        billed.ProviderType = e.ProviderType;
-                        billed.ServiceName = e.ServiceName;
-                        billed.LatencyMs = e.LatencyMs;
-                        billed.TtftMs = e.TtftMs;
-                        billed.Stream = e.Stream;
-                        billed.SessionId = e.SessionId;
-                        billed.PromptPreview = e.PromptPreview;
-                        billed.ResponsePreview = e.ResponsePreview;
-                        billed.ReasoningTokens = Math.Max(billed.ReasoningTokens, e.ReasoningTokens);
-                        billed.CacheCreationTokens = Math.Max(billed.CacheCreationTokens, e.CacheCreationTokens);
-                        billed.CacheReadTokens = Math.Max(billed.CacheReadTokens, e.CacheReadTokens);
-                        billed.CacheHit = billed.CacheHit || e.CacheHit;
-                        if (string.IsNullOrEmpty(billed.RequestId)) billed.RequestId = e.RequestId;
-                        await db.SaveChangesAsync();
-                        Notify(billed);
-                        consecutiveFailures = 0;
-                        continue;
-                    }
+                    await using var db = await _dbf.CreateDbContextAsync();
+                    db.UsageLogs.AddRange(batch);
+                    await db.SaveChangesAsync();
+                    break;
                 }
-                db.UsageLogs.Add(e);
-                await db.SaveChangesAsync();
-                Notify(e);
-                consecutiveFailures = 0;
+                catch (Exception ex) when (attempt < 3)
+                {
+                    _log.LogWarning(ex, "Retrying {Count} usage logs", batch.Count);
+                    await Task.Delay(100 << attempt);
+                }
+                catch (Exception ex)
+                {
+                    _log.LogError(ex, "Failed to persist {Count} usage logs after retries", batch.Count);
+                    batch.Clear();
+                    break;
+                }
             }
-            catch (Exception ex)
-            {
-                // Back off on persistent failure so a locked/broken DB isn't
-                // hammered in a tight loop (log lines keep queueing; the
-                // bounded channel drops the oldest once full).
-                consecutiveFailures++;
-                _log.LogError(ex, "failed to persist usage log (streak {N})", consecutiveFailures);
-                if (consecutiveFailures >= 3)
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(30, consecutiveFailures)));
-            }
+            foreach (var entry in batch) Notify(entry);
         }
     }
 
@@ -247,14 +221,20 @@ public class UsageService : IDisposable
         var now = DateTime.Now;
         var end = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0);
         var start = end.AddHours(-(hours - 1));
-        // Project only the three columns the buckets need, not full log rows.
-        var logs = await Filtered(db, start, model, service, provider)
-            .Select(l => new { l.Timestamp, l.Success, l.TotalTokens })
+        // Aggregate in SQLite. A month of traffic must not allocate one object
+        // per request each time a chart refreshes.
+        var groups = await Filtered(db, start, model, service, provider)
+            .GroupBy(l => new { Day = l.Timestamp.Date, l.Timestamp.Hour })
+            .Select(g => new
+            {
+                g.Key.Day,
+                g.Key.Hour,
+                Success = g.Count(x => x.Success),
+                Failed = g.Count(x => !x.Success),
+                TotalTokens = g.Sum(x => (long)x.TotalTokens)
+            })
             .ToListAsync(ct);
-
-        var byHour = logs.GroupBy(l => new DateTime(l.Timestamp.Year, l.Timestamp.Month,
-                l.Timestamp.Day, l.Timestamp.Hour, 0, 0))
-            .ToDictionary(g => g.Key, g => g.ToList());
+        var byHour = groups.ToDictionary(g => g.Day.AddHours(g.Hour));
 
         var buckets = new List<HourlyBucket>(hours);
         for (var h = start; h <= end; h = h.AddHours(1))
@@ -262,9 +242,9 @@ public class UsageService : IDisposable
             byHour.TryGetValue(h, out var hl);
             buckets.Add(new HourlyBucket(
                 Hour: h.ToString("HH:00"),
-                Success: hl?.Count(l => l.Success) ?? 0,
-                Failed: hl?.Count(l => !l.Success) ?? 0,
-                TotalTokens: hl?.Sum(l => (long)l.TotalTokens) ?? 0));
+                Success: hl?.Success ?? 0,
+                Failed: hl?.Failed ?? 0,
+                TotalTokens: hl?.TotalTokens ?? 0));
         }
         return buckets;
     }

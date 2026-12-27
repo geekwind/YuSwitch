@@ -51,7 +51,9 @@ public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
             throw new UpstreamException(resp.StatusCode, Encoding.UTF8.GetString(bodyBytes));
 
         var chatResp = JsonSerializer.Deserialize<ChatResponse>(bodyBytes, JsonOpts)
-            ?? throw new UpstreamException(resp.StatusCode, "empty response");
+            ?? throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, "empty completion");
+        if (chatResp.Choices is not { Count: > 0 })
+            throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, Encoding.UTF8.GetString(bodyBytes));
         if (!string.IsNullOrEmpty(request.ClientModel))
             chatResp.Model = request.ClientModel;
         // No model-alias rewrite → the raw upstream bytes already carry the
@@ -108,6 +110,7 @@ public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
             using var stream = await resp.Content.ReadAsStreamAsync(ct);
             using var reader = new StreamReader(stream);
 
+            bool hasChoice = false, finished = false;
             string chunkId = "";
             long created = 0;
 
@@ -119,7 +122,30 @@ public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
                 if (!line.StartsWith("data:")) continue;
 
                 var data = line["data:".Length..].Trim();
-                if (data == "[DONE]") yield break;
+                if (data == "[DONE]")
+                {
+                    if (!hasChoice)
+                        throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, "empty completion stream");
+                    yield break;
+                }
+                if (data.Length == 0) continue;
+                // Some providers send an error envelope over an HTTP 200 stream.
+                // A usage-only trailer is legal after real choices, not a completion by itself.
+                using var doc = JsonDocument.Parse(data);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                    throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, data);
+                if (root.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var choice in choices.EnumerateArray())
+                    {
+                        if (choice.ValueKind != JsonValueKind.Object) continue;
+                        hasChoice = true;
+                        if (choice.TryGetProperty("finish_reason", out var reason) &&
+                            reason.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(reason.GetString()))
+                            finished = true;
+                    }
+                }
 
                 if (request.ClientModel == request.Model)
                 {
@@ -129,33 +155,29 @@ public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
                     // verbatim — no typed re-deserialization, id/created passthrough
                     // untouched so clients see the upstream line as-is.
                     var chunk = new StreamChunk { RawPayload = Encoding.UTF8.GetBytes(data) };
-                    using (var doc = JsonDocument.Parse(data))
+                    if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+                        chunk.Usage = u.Deserialize<Usage>(JsonOpts);
+                    if (root.TryGetProperty("choices", out var cs) && cs.ValueKind == JsonValueKind.Array)
                     {
-                        var root = doc.RootElement;
-                        if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
-                            chunk.Usage = u.Deserialize<Usage>(JsonOpts);
-                        if (root.TryGetProperty("choices", out var cs) && cs.ValueKind == JsonValueKind.Array)
+                        foreach (var c in cs.EnumerateArray())
                         {
-                            foreach (var c in cs.EnumerateArray())
-                            {
-                                if (c.ValueKind != JsonValueKind.Object
-                                    || !c.TryGetProperty("delta", out var delta)
-                                    || delta.ValueKind != JsonValueKind.Object)
-                                    continue;
-                                var sc = new StreamChoice();
-                                if (c.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String)
-                                    sc.FinishReason = fr.GetString();
-                                if (delta.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
-                                    sc.Delta.Content = content.GetString();
-                                if (delta.TryGetProperty("reasoning_content", out var rc) && rc.ValueKind == JsonValueKind.String)
-                                    sc.Delta.ReasoningContent = rc.GetString();
-                                if (delta.TryGetProperty("role", out var role) && role.ValueKind == JsonValueKind.String)
-                                    sc.Delta.Role = role.GetString();
-                                if (delta.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
-                                    sc.Delta.ToolCalls = tcs.Deserialize<List<ToolCall>>(JsonOpts);
-                                chunk.Choices ??= new List<StreamChoice>();
-                                chunk.Choices.Add(sc);
-                            }
+                            if (c.ValueKind != JsonValueKind.Object
+                                || !c.TryGetProperty("delta", out var delta)
+                                || delta.ValueKind != JsonValueKind.Object)
+                                continue;
+                            var sc = new StreamChoice();
+                            if (c.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String)
+                                sc.FinishReason = fr.GetString();
+                            if (delta.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
+                                sc.Delta.Content = content.GetString();
+                            if (delta.TryGetProperty("reasoning_content", out var rc) && rc.ValueKind == JsonValueKind.String)
+                                sc.Delta.ReasoningContent = rc.GetString();
+                            if (delta.TryGetProperty("role", out var role) && role.ValueKind == JsonValueKind.String)
+                                sc.Delta.Role = role.GetString();
+                            if (delta.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+                                sc.Delta.ToolCalls = tcs.Deserialize<List<ToolCall>>(JsonOpts);
+                            chunk.Choices ??= new List<StreamChoice>();
+                            chunk.Choices.Add(sc);
                         }
                     }
                     yield return chunk;
@@ -164,7 +186,7 @@ public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
 
                 // Alias path: a model rewrite happened, so re-deserialize the typed
                 // chunk to rewrite the model name and carry id/created forward.
-                var typed = JsonSerializer.Deserialize<StreamChunk>(data, JsonOpts);
+                var typed = root.Deserialize<StreamChunk>(JsonOpts);
                 if (typed is null) continue;
 
                 // Carry id/created from first chunk to subsequent ones.
@@ -179,6 +201,9 @@ public class OpenAIProvider : IProvider, ISupportsTools, ISupportsVision,
 
                 yield return typed;
             }
+            // Some OpenAI-compatible providers close after finish_reason without [DONE].
+            if (!finished)
+                throw new UpstreamException(System.Net.HttpStatusCode.BadGateway, "incomplete completion stream");
         }
     }
 

@@ -561,6 +561,15 @@
 
     // Restarts the whole application (new process). Desktop mode reopens the
     // window with new settings; in a browser the circuit will drop — refresh.
+    private sealed record SystemActionResult(bool Ok, string? Error);
+
+    private static async Task<SystemActionResult> ReadSystemAction(HttpResponseMessage response)
+    {
+        if (!response.IsSuccessStatusCode)
+            return new(false, $"HTTP {(int)response.StatusCode}");
+        return await response.Content.ReadFromJsonAsync<SystemActionResult>() ?? new(false, "服务未返回结果");
+    }
+
     private async Task Restart()
     {
         if (saving || restarting || confirm is null ||
@@ -570,15 +579,16 @@
         restartMsg = null;
         try
         {
-            var resp = await Http.PostAsync("/admin/system/restart", null);
-            if (resp.IsSuccessStatusCode)
+            using var resp = await Http.PostAsync("/admin/system/restart", null);
+            var result = await ReadSystemAction(resp);
+            if (result.Ok)
             {
                 restartMsg = "正在重启服务，请稍候（桌面模式会自动重开窗口；浏览器请手动刷新页面）…";
             }
             else
             {
                 restartFailed = true;
-                restartMsg = "重启失败：" + await resp.Content.ReadAsStringAsync();
+                restartMsg = "重启失败：" + result.Error;
                 restarting = false;
             }
         }
@@ -650,14 +660,15 @@
             if (!string.IsNullOrEmpty(Settings.AdminToken))
                 client.DefaultRequestHeaders.Add(YuSwitch.Middleware.AdminAuthMiddleware.HeaderName, Settings.AdminToken);
             using var resp = await client.PostAsync("/admin/system/update/apply", null);
-            if (resp.IsSuccessStatusCode)
+            var result = await ReadSystemAction(resp);
+            if (result.Ok)
             {
                 updateMsg = "更新已下载并校验，应用正在重启…（桌面模式会自动重开窗口；浏览器请手动刷新页面）";
                 updateAlert = "alert-success";
             }
             else
             {
-                updateMsg = "更新失败：" + await resp.Content.ReadAsStringAsync();
+                updateMsg = "更新失败：" + result.Error;
                 updateAlert = "alert-danger";
                 updateApplying = false;
             }
