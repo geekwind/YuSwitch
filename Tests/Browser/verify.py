@@ -100,8 +100,26 @@ def run(root, engine, exe):
             app.wait()
 
 
+def check_table_headers(page):
+    """Include fixed columns and tables inside dialogs on both UI stacks."""
+    invalid = page.evaluate(
+        """() => [...document.querySelectorAll('.ant-table-thead > tr > th')]
+            .filter(th => th.getClientRects().length)
+            .filter(th => {
+                const css = getComputedStyle(th);
+                const bg = css.backgroundColor;
+                return parseFloat(css.fontSize) < 14 || Number(css.fontWeight) < 700 ||
+                    bg === 'rgba(0, 0, 0, 0)' ||
+                    bg === getComputedStyle(document.body).backgroundColor ||
+                    bg === getComputedStyle(th.closest('.ant-table')).backgroundColor;
+            }).map(th => th.textContent.trim())"""
+    )
+    assert not invalid, ("Table header style", invalid)
+
+
 def capture(page, out, name):
     page.wait_for_timeout(450)
+    check_table_headers(page)
     page.screenshot(
         path=out / (name + ".png"), full_page=True, animations="disabled", timeout=15000
     )

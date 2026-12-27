@@ -1,0 +1,20 @@
+/* The Blazor console and the React portal share the same Ant Design header. */
+:root {
+    --eg-table-head-bg: #dce8fa;
+    --eg-table-head-text: #172e52;
+    --eg-table-head-border: #b7cbe6;
+}
+
+[data-theme="dark"] {
+    --eg-table-head-bg: #2b405e;
+    --eg-table-head-text: #f4f8ff;
+    --eg-table-head-border: #506b90;
+}
+
+:root .ant-table .ant-table-container .ant-table-thead > tr > th {
+    background-color: var(--eg-table-head-bg);
+    color: var(--eg-table-head-text);
+    border-bottom: 1px solid var(--eg-table-head-border);
+    font-size: 14px;
+    font-weight: 700;
+}

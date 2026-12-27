@@ -1502,10 +1502,6 @@ html[data-theme="light"] .eg-pill.eg-pill-neutral, html[data-theme="light"] .bg-
 .ant-table-wrapper { min-width: 0; max-width: 100%; }
 .ant-table { color: var(--eg-text-2); font-size: 13px; }
 .ant-table.ant-table-small .ant-table-thead > tr > th {
-    color: var(--eg-text-2);
-    background: var(--eg-bg);
-    font-size: 12px;
-    font-weight: 600;
     white-space: nowrap;
     padding: 12px;
 }

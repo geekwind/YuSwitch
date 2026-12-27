@@ -15,6 +15,7 @@ internal static class PortalHtml
                 <meta name="viewport" content="width=device-width,initial-scale=1">
                 <title>用户门户 · YuSwitch</title>
                 <link rel="stylesheet" href="/js/public.css">
+                <link rel="stylesheet" href="/table-headers.css?v=1">
                 <script defer src="/js/public.js"></script>
             </head>
             <body>
