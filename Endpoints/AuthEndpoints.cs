@@ -334,7 +334,7 @@ public static class AuthEndpoints
     private sealed record ResetPasswordBody(string NewPassword, string? CurrentPassword = null);
     private sealed record CreateKeyBody(string? Name, string? AllowedModels, int? GroupId = null);
     private sealed record UpdateKeyBody(string? Name, string? AllowedModels, bool? Enabled);
-    private sealed record PurchasePlanBody(int PlanId);
+    private sealed record PurchasePlanBody(int PlanId, Guid? OperationId = null, string? PlanVersion = null);
 
     private static async Task<IResult> UsageLogs(UserService users, IDbContextFactory<AppDbContext> dbf, HttpContext ctx, int limit = 50, int offset = 0, CancellationToken ct = default)
     {
@@ -492,6 +492,9 @@ public static class AuthEndpoints
                     GroupName = g?.Name ?? "",
                     p.Name,
                     p.Description,
+                    // The web client reuses this token until a successful purchase refreshes the offer.
+                    PurchaseId = Guid.NewGuid(),
+                    PlanVersion = p.UpdatedAt.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     PriceCny = BillingPrecision.ToCny(p.PriceCny),
                     PriceUsd = BillingPrecision.ToUsd(p.PriceCny, fx),
                     p.ValidityDays,
@@ -511,11 +514,13 @@ public static class AuthEndpoints
     {
         var u = await Current(users, ctx, ct);
         if (u is null) return Results.Unauthorized();
-        var (ok, status, bal, sub) = await subs.PurchasePlanAsync(u.Id, body.PlanId, ct);
+        var (ok, status, bal, sub) = await subs.PurchasePlanAsync(u.Id, body.PlanId, ct, body.OperationId, body.PlanVersion);
         if (!ok)
         {
             return status switch
             {
+                "plan_changed" => Results.Conflict(new { error = "套餐信息已更新，请刷新后再确认购买" }),
+                "operation_conflict" => Results.Conflict(new { error = "购买请求与历史记录不一致，请刷新后核对流水" }),
                 "insufficient_balance" => Results.BadRequest(new { error = "账户余额不足，请先充值" }),
                 "plan_not_available" or "group_not_available" => Results.BadRequest(new { error = "该套餐暂不可用" }),
                 _ => Results.BadRequest(new { error = status }),

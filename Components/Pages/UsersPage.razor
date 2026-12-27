@@ -24,20 +24,21 @@
 
 @if (users is not null)
 {
-    var totalBal = users.Sum(u => u.Balance);
-    var totalSpent = users.Sum(u => u.TotalSpent);
+    var fx = Settings.UsdToCnyRate > 0 ? Settings.UsdToCnyRate : BillingPrecision.DefaultUsdToCnyRate;
+    var totalBal = users.Sum(u => BillingPrecision.ToCny(u.Balance));
+    var totalSpent = users.Sum(u => BillingPrecision.ToCny(u.TotalSpent));
     <div class="eg-statbar mb-4">
         <div class="eg-statcell">
             <Statistic Title="用户总数" Value="@users.Count" />
             <div class="eg-statcell-sub">活跃 @UiFormat.N(users.Count(u => u.Enabled && u.Status == "active"))</div>
         </div>
         <div class="eg-statcell">
-            <Statistic Title="账户总余额" Value="@UiFormat.Yuan(totalBal)" />
-            <div class="eg-statcell-sub">约 @UiFormat.Usd(totalBal, Settings.UsdToCnyRate) USD</div>
+            <Statistic Title="账户总余额" Value="@($"¥{BillingPrecision.FormatDecimal(totalBal)}")" />
+            <div class="eg-statcell-sub">约 @($"${BillingPrecision.FormatDecimal(totalBal / fx)}") USD</div>
         </div>
         <div class="eg-statcell">
-            <Statistic Title="累计消费" Value="@UiFormat.Yuan(totalSpent)" />
-            <div class="eg-statcell-sub">约 @UiFormat.Usd(totalSpent, Settings.UsdToCnyRate) USD</div>
+            <Statistic Title="累计消费" Value="@($"¥{BillingPrecision.FormatDecimal(totalSpent)}")" />
+            <div class="eg-statcell-sub">约 @($"${BillingPrecision.FormatDecimal(totalSpent / fx)}") USD</div>
         </div>
         <div class="eg-statcell">
             <Statistic Title="已绑定 Key / 订阅" Value="@($"{UiFormat.N(users.Sum(u => u.ApiKeyCount))} / {UiFormat.N(users.Sum(u => u.ActiveSubCount))}")" />
@@ -143,11 +144,13 @@ else
                 <label class="form-label" for="cInitBalance_input">初始余额（人民币 ¥）</label>
                 <AntDesign.InputNumber Id="cInitBalance" Class="@(fieldErrors.ContainsKey("initialBalanceCents") ? "is-invalid" : "")" aria-describedby="cInitBalanceError" aria-invalid="@(fieldErrors.ContainsKey("initialBalanceCents"))" Step="@(0.01m)" Min="0" @bind-Value="createInitialYuan" />
                 @if (fieldErrors.TryGetValue("initialBalanceCents", out var ibErr)) { <div class="invalid-feedback d-block" id="cInitBalanceError">@ibErr</div> }
-                else { <small class="text-muted">约 @UiFormat.Usd(BillingPrecision.ToAtomicCny(createInitialYuan), Settings.UsdToCnyRate) USD</small> }
+                else if (BillingPrecision.TryConvertToAtomic(createInitialYuan) is { } initial)
+                { <small class="text-muted">约 @UiFormat.Usd(initial, Settings.UsdToCnyRate) USD</small> }
+                else { <div class="invalid-feedback d-block" id="cInitBalanceError">初始余额超出可用范围</div> }
             </div>
             <div class="console-modal-actions">
                 <AntDesign.Button OnClick="CloseCreate">取消</AntDesign.Button>
-                <AntDesign.Button OnClick="CreateUser" Disabled="@saving" Type="AntDesign.ButtonType.Primary">创建</AntDesign.Button>
+                <AntDesign.Button OnClick="CreateUser" Loading="@saving" Disabled="@(BillingPrecision.TryConvertToAtomic(createInitialYuan) is null)" Type="AntDesign.ButtonType.Primary">创建</AntDesign.Button>
             </div>
         </ChildContent>
     </AntDesign.Modal>
@@ -206,7 +209,7 @@ else
 
 @if (showAdjust && adjustTarget is not null)
 {
-    var previewAtomic = BillingPrecision.ToAtomicCny(BillingPrecision.ConvertCurrencyAmount(adjustAmount, adjustCurrency, Settings.UsdToCnyRate));
+    var previewAtomic = BillingPrecision.TryConvertToAtomic(adjustAmount, adjustCurrency, Settings.UsdToCnyRate);
     <AntDesign.Modal Visible="true" Width="@(540d)" MaskClosable="false" Keyboard="true"
                      Footer="@null" OnCancel="CloseAdjust" MaxBodyHeight="calc(100dvh - 170px)">
         <TitleTemplate>充值 / 调账 — @adjustTarget.Email</TitleTemplate>
@@ -215,33 +218,38 @@ else
                 <MessageTemplate>当前余额：<strong>@UiFormat.Yuan(adjustTarget.Balance, 2, 10)</strong>（约 @UiFormat.Usd(adjustTarget.Balance, Settings.UsdToCnyRate) USD）</MessageTemplate>
             </AntDesign.Alert>
             <div class="row g-2 mb-3">
-                <div class="col-8">
-                    <label class="form-label" for="adjAmount_input">变动金额（正数=充值，负数=扣减）<span class="eg-req">*</span></label>
-                    <AntDesign.InputNumber Id="adjAmount" Class="@(fieldErrors.ContainsKey("amountCents") ? "is-invalid" : "")" aria-describedby="adjAmountError" aria-invalid="@(fieldErrors.ContainsKey("amountCents"))" Step="@(0.01m)" required="true" @bind-Value="adjustAmount" />
+                <div class="col-12 col-sm-6">
+                    <label class="form-label" for="adjAmount_input">变动金额（负数为扣减）<span class="eg-req">*</span></label>
+                    <AntDesign.InputNumber Id="adjAmount" Disabled="@saving" Class="@(fieldErrors.ContainsKey("amountCents") ? "is-invalid" : "")" aria-describedby="@(fieldErrors.ContainsKey("amountCents") ? "adjAmountError" : "adjPreview")" aria-invalid="@(fieldErrors.ContainsKey("amountCents"))" Step="@(0.01m)" required="true" @bind-Value="adjustAmount" />
                     @if (fieldErrors.TryGetValue("amountCents", out var aErr)) { <div class="invalid-feedback d-block" id="adjAmountError">@aErr</div> }
                 </div>
-                <div class="col-4">
-                    <label class="form-label" for="adjCurrency_list">入账币种</label>
-                    <AntDesign.Select TItemValue="string" TItem="string" Id="adjCurrency" @bind-Value="adjustCurrency">
-                        <SelectOptions>
-                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("CNY")" Label="CNY (¥)" />
-                            <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("USD")" Label="USD ($)" />
-                        </SelectOptions>
-                    </AntDesign.Select>
+                <div class="col-12 col-sm-6" role="group" aria-labelledby="adjCurrencyLabel">
+                    <span class="form-label d-block" id="adjCurrencyLabel">入账币种</span>
+                    <AntDesign.RadioGroup TValue="string" Disabled="@saving" @bind-Value="adjustCurrency">
+                        <AntDesign.Radio TValue="string" Value="@("CNY")">CNY (¥)</AntDesign.Radio>
+                        <AntDesign.Radio TValue="string" Value="@("USD")">USD ($)</AntDesign.Radio>
+                    </AntDesign.RadioGroup>
                 </div>
                 <div class="col-12">
-                    <small class="text-muted">折合人民币入账：<strong>@UiFormat.Yuan(previewAtomic, 2, 6)</strong>（汇率 1 USD = ¥@Settings.UsdToCnyRate）</small>
+                    @if (previewAtomic is { } amount)
+                    {
+                        <small class="text-muted" role="status" id="adjPreview">折合人民币入账：<strong>@UiFormat.Yuan(amount, 2, 10)</strong>（汇率 1 USD = ¥@Settings.UsdToCnyRate）</small>
+                    }
+                    else
+                    {
+                        <div id="adjPreview" role="alert"><AntDesign.Alert Type="AntDesign.AlertType.Error" ShowIcon="true" Message="金额超出可用范围" /></div>
+                    }
                 </div>
-                <div class="col-12 d-flex gap-2 mt-1">
-                    <AntDesign.Button OnClick="() => adjustAmount += 10" Size="AntDesign.ButtonSize.Small">+10</AntDesign.Button>
-                    <AntDesign.Button OnClick="() => adjustAmount += 50" Size="AntDesign.ButtonSize.Small">+50</AntDesign.Button>
-                    <AntDesign.Button OnClick="() => adjustAmount += 100" Size="AntDesign.ButtonSize.Small">+100</AntDesign.Button>
-                    <AntDesign.Button OnClick="() => adjustAmount += 500" Size="AntDesign.ButtonSize.Small">+500</AntDesign.Button>
+                <div class="col-12 d-flex flex-wrap gap-2 mt-1">
+                    <AntDesign.Button Disabled="@saving" OnClick="() => adjustAmount += 10" Size="AntDesign.ButtonSize.Small">+10</AntDesign.Button>
+                    <AntDesign.Button Disabled="@saving" OnClick="() => adjustAmount += 50" Size="AntDesign.ButtonSize.Small">+50</AntDesign.Button>
+                    <AntDesign.Button Disabled="@saving" OnClick="() => adjustAmount += 100" Size="AntDesign.ButtonSize.Small">+100</AntDesign.Button>
+                    <AntDesign.Button Disabled="@saving" OnClick="() => adjustAmount += 500" Size="AntDesign.ButtonSize.Small">+500</AntDesign.Button>
                 </div>
             </div>
             <div class="mb-3">
                 <label class="form-label" for="adjKind_list">账本类型</label>
-                <AntDesign.Select TItemValue="string" TItem="string" Id="adjKind" Class="@(fieldErrors.ContainsKey("kind") ? "is-invalid" : "")" aria-describedby="adjKindError" aria-invalid="@(fieldErrors.ContainsKey("kind"))" @bind-Value="adjustKind">
+                <AntDesign.Select TItemValue="string" TItem="string" Id="adjKind" Disabled="@saving" Class="@(fieldErrors.ContainsKey("kind") ? "is-invalid" : "")" aria-describedby="adjKindError" aria-invalid="@(fieldErrors.ContainsKey("kind"))" @bind-Value="adjustKind">
                     <SelectOptions>
                         <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("recharge")" Label="recharge（充值）" />
                         <AntDesign.SelectOption TItemValue="string" TItem="string" Value="@("grant")" Label="grant（赠送/配额）" />
@@ -253,15 +261,15 @@ else
             </div>
             <div class="mb-3">
                 <label class="form-label" for="adjReference">参考单号（可选）</label>
-                <AntDesign.Input Id="adjReference" Placeholder="例如 order-20261225-001" @bind-Value="adjustReference" />
+                <AntDesign.Input Id="adjReference" Disabled="@saving" Placeholder="例如 order-20261225-001" @bind-Value="adjustReference" />
             </div>
             <div class="mb-3">
                 <label class="form-label" for="adjNote">备注（可选）</label>
-                <AntDesign.Input Id="adjNote" Placeholder="后台人工充值" @bind-Value="adjustNote" />
+                <AntDesign.Input Id="adjNote" Disabled="@saving" Placeholder="后台人工充值" @bind-Value="adjustNote" />
             </div>
             <div class="console-modal-actions">
-                <AntDesign.Button OnClick="CloseAdjust">取消</AntDesign.Button>
-                <AntDesign.Button OnClick="SubmitAdjust" Disabled="@saving" Type="AntDesign.ButtonType.Primary">确认入账</AntDesign.Button>
+                <AntDesign.Button OnClick="CloseAdjust" Disabled="@saving">取消</AntDesign.Button>
+                <AntDesign.Button OnClick="SubmitAdjust" Loading="@saving" Disabled="@(previewAtomic is null)" Type="AntDesign.ButtonType.Primary">@(saving ? "入账中" : "确认入账")</AntDesign.Button>
             </div>
         </ChildContent>
     </AntDesign.Modal>
@@ -342,11 +350,11 @@ else
                         </AntDesign.ActionColumn>
                         <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
                             <div class="text-end text-nowrap">
-                                <AntDesign.Button OnClick="() => ResetSub(s.Id)" Size="AntDesign.ButtonSize.Small" Class="me-1">重置用量</AntDesign.Button>
+                                <AntDesign.Button Disabled="@saving" OnClick="() => ResetSub(s.Id)" Size="AntDesign.ButtonSize.Small" Class="me-1">重置用量</AntDesign.Button>
                                 @if (s.Status == "active")
-                                { <AntDesign.Button OnClick='() => SetSubStatus(s.Id, "suspended")' Size="AntDesign.ButtonSize.Small">暂停</AntDesign.Button> }
+                                { <AntDesign.Button Disabled="@saving" OnClick='() => SetSubStatus(s.Id, "suspended")' Size="AntDesign.ButtonSize.Small">暂停</AntDesign.Button> }
                                 else
-                                { <AntDesign.Button OnClick='() => SetSubStatus(s.Id, "active")' Size="AntDesign.ButtonSize.Small">恢复</AntDesign.Button> }
+                                { <AntDesign.Button Disabled="@saving" OnClick='() => SetSubStatus(s.Id, "active")' Size="AntDesign.ButtonSize.Small">恢复</AntDesign.Button> }
                             </div>
                         </AntDesign.ActionColumn>
                     </ChildContent>
@@ -492,10 +500,11 @@ else
 
     private async Task CreateUser()
     {
+        if (saving || !showCreate) return;
         saving = true; fieldErrors.Clear();
         try
         {
-            var resp = await Http.PostAsJsonAsync("/admin/users", new
+            using var resp = await Http.PostAsJsonAsync("/admin/users", new
             {
                 email = createEmail,
                 username = string.IsNullOrWhiteSpace(createUsername) ? null : createUsername,
@@ -505,6 +514,10 @@ else
             });
             if (resp.IsSuccessStatusCode) { showCreate = false;  Toasts.Ok("用户已创建"); await LoadAsync(); }
             else if (!await ShowFieldErrors(resp)) await ToastError(resp);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请先核对用户信息和流水。");
         }
         finally { saving = false; }
     }
@@ -517,11 +530,11 @@ else
 
     private async Task SaveUserEdit()
     {
-        if (editingUser is null) return;
+        if (saving || !showEdit || editingUser is null) return;
         saving = true; fieldErrors.Clear();
         try
         {
-            var resp = await Http.PutAsJsonAsync($"/admin/users/{editingUser.Id}", new
+            using var resp = await Http.PutAsJsonAsync($"/admin/users/{editingUser.Id}", new
             {
                 username = editUsername, role = editRole, status = editStatus, enabled = editEnabled,
                 password = string.IsNullOrEmpty(editPassword) ? null : editPassword,
@@ -529,28 +542,39 @@ else
             if (resp.IsSuccessStatusCode) { showEdit = false;  Toasts.Ok("用户信息已保存"); await LoadAsync(); }
             else if (!await ShowFieldErrors(resp)) await ToastError(resp);
         }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请先核对用户信息和流水。");
+        }
         finally { saving = false; }
     }
 
+    private Guid adjustmentId;
+
     private void OpenAdjust(AdminUserDto u)
     {
+        adjustmentId = Guid.NewGuid();
         adjustTarget = u; adjustAmount = 100m; adjustCurrency = "CNY"; adjustKind = "recharge";
         adjustReference = ""; adjustNote = ""; fieldErrors.Clear(); showAdjust = true;
     }
 
     private async Task SubmitAdjust()
     {
-        if (adjustTarget is null) return;
+        if (saving || !showAdjust || adjustTarget is null) return;
         saving = true; fieldErrors.Clear();
         try
         {
-            var resp = await Http.PostAsJsonAsync($"/admin/users/{adjustTarget.Id}/credits", new
+            using var resp = await Http.PostAsJsonAsync($"/admin/users/{adjustTarget.Id}/credits", new
             {
                 amountYuan = adjustAmount, currency = adjustCurrency, kind = adjustKind,
-                reference = adjustReference, note = adjustNote,
+                reference = adjustReference, note = adjustNote, operationId = adjustmentId,
             });
             if (resp.IsSuccessStatusCode) { showAdjust = false;  Toasts.Ok("余额已更新"); await LoadAsync(); }
             else if (!await ShowFieldErrors(resp)) await ToastError(resp);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请先核对用户信息和流水。");
         }
         finally { saving = false; }
     }
@@ -587,13 +611,13 @@ else
 
     private async Task AssignSub()
     {
-        if (subUser is null || userSubs is null || saving) return;
+        if (!showSubs || subUser is null || userSubs is null || saving) return;
         fieldErrors.Clear();
         if (assignGroupId == 0) { fieldErrors["groupId"] = "请选择订阅分组"; return; }
         saving = true;
         try
         {
-            var resp = await Http.PostAsJsonAsync($"/admin/users/{subUser.Id}/subscriptions", new { groupId = assignGroupId, validityDays = assignDays, notes = assignNotes });
+            using var resp = await Http.PostAsJsonAsync($"/admin/users/{subUser.Id}/subscriptions", new { groupId = assignGroupId, validityDays = assignDays, notes = assignNotes });
             if (resp.IsSuccessStatusCode)
             {
                 Toasts.Ok("订阅已开通/续期");
@@ -602,30 +626,36 @@ else
             }
             else if (!await ShowFieldErrors(resp)) await ToastError(resp);
         }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请先核对用户信息和流水。");
+        }
         finally { saving = false; }
     }
 
-    private async Task ResetSub(int subId)
-    {
-        var resp = await Http.PostAsJsonAsync($"/admin/subscriptions/{subId}/reset", new { resetDaily = true, resetWeekly = true, resetMonthly = true });
-        if (resp.IsSuccessStatusCode)
-        {
-            if (subUser is not null)
-                await LoadSubs();
-            Toasts.Ok("已重置周期用量");
-        }
-        else await ToastError(resp);
-    }
+    private Task ResetSub(int subId) => ChangeSubscription(subId, null);
 
-    private async Task SetSubStatus(int subId, string st)
+    private Task SetSubStatus(int subId, string status) => ChangeSubscription(subId, status);
+
+    private async Task ChangeSubscription(int subId, string? status)
     {
-        var resp = await Http.PutAsJsonAsync($"/admin/subscriptions/{subId}/status", new { status = st });
-        if (resp.IsSuccessStatusCode)
+        if (saving || !showSubs || userSubs?.Any(s => s.Id == subId) != true) return;
+        saving = true;
+        try
         {
-            if (subUser is not null)
-                await LoadSubs();
+            using var resp = status is null
+                ? await Http.PostAsJsonAsync($"/admin/subscriptions/{subId}/reset", new { resetDaily = true, resetWeekly = true, resetMonthly = true })
+                : await Http.PutAsJsonAsync($"/admin/subscriptions/{subId}/status", new { status });
+            if (!resp.IsSuccessStatusCode) { await ToastError(resp); return; }
+            Toasts.Ok(status switch { null => "已重置周期用量", "active" => "订阅已恢复", _ => "订阅已暂停" });
+            await LoadSubs();
+            await LoadAsync();
         }
-        else if (!await ShowFieldErrors(resp)) await ToastError(resp);
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请先核对用户信息和流水。");
+        }
+        finally { saving = false; }
     }
 
     private ElementReference ledgerSummary;

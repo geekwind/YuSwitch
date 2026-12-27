@@ -95,7 +95,7 @@ else
             </AntDesign.ActionColumn>
             <AntDesign.ActionColumn Title="状态">
                 <span>
-                    <AntDesign.Switch Checked="@k.Enabled" CheckedChanged="_ => ToggleKey(k)" aria-label="@(k.Enabled ? $"停用 API Key {k.Name}" : $"启用 API Key {k.Name}")" />
+                    <AntDesign.Switch Checked="@k.Enabled" Loading="@toggling.Contains(k.Id)" CheckedChanged="_ => ToggleKey(k)" aria-label="@(k.Enabled ? $"停用 API Key {k.Name}" : $"启用 API Key {k.Name}")" />
                 </span>
             </AntDesign.ActionColumn>
             <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
@@ -267,10 +267,11 @@ else
         showEditor = true;
     }
 
-    private void CloseEditor() => showEditor = false;
+    private void CloseEditor() { if (!saving) showEditor = false; }
 
     private async Task SaveKey()
     {
+        if (saving || !showEditor) return;
         saving = true;
         fieldErrors.Clear();
         try
@@ -288,6 +289,10 @@ else
             {
                 Toasts.Error(await resp.Content.ReadAsStringAsync());
             }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
         }
         finally { saving = false; }
     }
@@ -309,21 +314,33 @@ else
         return false;
     }
 
+    private readonly HashSet<int> toggling = new();
+
     private async Task ToggleKey(ApiKeyEntity k)
     {
-        var updated = CopyKey(k);
-        updated.Enabled = !k.Enabled;
-        var resp = await Http.PutAsJsonAsync($"/admin/apikeys/{k.Id}", updated);
-        if (resp.IsSuccessStatusCode)
+        if (!toggling.Add(k.Id)) return;
+        try
         {
-            k.Enabled = !k.Enabled;
-            Toasts.Ok(k.Enabled ? $"「{k.Name}」已启用" : $"「{k.Name}」已停用");
+            var updated = CopyKey(k);
+            updated.Enabled = !k.Enabled;
+            using var resp = await Http.PutAsJsonAsync($"/admin/apikeys/{k.Id}", updated);
+            if (resp.IsSuccessStatusCode)
+            {
+                k.Enabled = !k.Enabled;
+                Toasts.Ok(k.Enabled ? $"「{k.Name}」已启用" : $"「{k.Name}」已停用");
+            }
+            else
+            {
+                Toasts.Error(await resp.Content.ReadAsStringAsync());
+                await LoadAsync();  // revert the visual toggle
+            }
         }
-        else
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            Toasts.Error(await resp.Content.ReadAsStringAsync());
-            await LoadAsync();  // revert the visual toggle
+            Toasts.Error("无法确认操作结果，请刷新后核对。");
+            await LoadAsync();
         }
+        finally { toggling.Remove(k.Id); }
     }
 
     private async Task DeleteKey(int id)

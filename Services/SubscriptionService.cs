@@ -96,7 +96,7 @@ public sealed class SubscriptionService
     }
 
     public async Task<(bool Ok, string Status, long NewBalance, UserSubscriptionEntity? Subscription)> PurchasePlanAsync(
-        int userId, int planId, CancellationToken ct = default)
+        int userId, int planId, CancellationToken ct = default, Guid? operationId = null, string? planVersion = null)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -106,8 +106,24 @@ public sealed class SubscriptionService
                 await using var tx = await db.Database.BeginTransactionAsync(ct);
 
                 var plan = await db.SubscriptionPlans.AsNoTracking().SingleOrDefaultAsync(p => p.Id == planId, ct);
+                if (operationId is { } op)
+                {
+                    var prior = await db.CreditLedger.AsNoTracking()
+                        .SingleOrDefaultAsync(e => e.UserId == userId && e.OperationId == op, ct);
+                    if (prior is not null)
+                    {
+                        if (prior.Kind != "subscription" || prior.Reference != $"plan-{planId}")
+                            return (false, "operation_conflict", 0, null);
+                        var balance = await db.Users.Where(u => u.Id == userId).Select(u => u.Balance).SingleAsync(ct);
+                        var current = plan is null ? null : await db.UserSubscriptions.AsNoTracking()
+                            .SingleOrDefaultAsync(s => s.UserId == userId && s.GroupId == plan.GroupId && s.PlanId == planId, ct);
+                        return (true, "ok", balance, current);
+                    }
+                }
                 if (plan is null || !plan.ForSale)
                     return (false, "plan_not_available", 0, null);
+                if (planVersion is not null && planVersion != plan.UpdatedAt.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                    return (false, "plan_changed", 0, null);
                 var group = await db.Groups.AsNoTracking().SingleOrDefaultAsync(g => g.Id == plan.GroupId, ct);
                 if (group is null || !group.Enabled || !group.IsSubscriptionType)
                     return (false, "group_not_available", 0, null);
@@ -127,6 +143,7 @@ public sealed class SubscriptionService
                 db.CreditLedger.Add(new CreditLedgerEntry
                 {
                     UserId = userId,
+                    OperationId = operationId,
                     AmountCents = -price,
                     Kind = "subscription",
                     Reference = $"plan-{plan.Id}",

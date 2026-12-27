@@ -426,7 +426,7 @@ else
                         </AntDesign.ActionColumn>
                         <AntDesign.ActionColumn Title="操作" Align="AntDesign.ColumnAlign.Right" Fixed="AntDesign.ColumnFixPlacement.Right">
                             <div class="text-end text-nowrap">
-                                <AntDesign.Button OnClick="() => RemoveUserRate(r.UserId)" Danger="true" Size="AntDesign.ButtonSize.Small">移除</AntDesign.Button>
+                                <AntDesign.Button Disabled="@saving" OnClick="() => RemoveUserRate(r.UserId)" Danger="true" Size="AntDesign.ButtonSize.Small">移除</AntDesign.Button>
                             </div>
                         </AntDesign.ActionColumn>
                     </ChildContent>
@@ -548,6 +548,7 @@ else
 
     private async Task SaveGroup()
     {
+        if (saving || !showGroupModal) return;
         saving = true; groupFieldErrors.Clear();
         try
         {
@@ -566,13 +567,18 @@ else
             if (resp.IsSuccessStatusCode) { showGroupModal = false;  Toasts.Ok("分组已保存"); await LoadAsync(); }
             else if (!await ShowFieldErrors(resp, groupFieldErrors)) await ToastError(resp);
         }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
         finally { saving = false; }
     }
 
     private async Task DeleteGroup(int id)
     {
         if (confirm is null || !await confirm.ShowAsync("确认删除此分组？关联 Key 将解绑分组。", "删除分组", "删除")) return;
-        await Http.DeleteAsync($"/admin/groups/{id}");
+        using var resp = await Http.DeleteAsync($"/admin/groups/{id}");
+        if (!resp.IsSuccessStatusCode) { await ToastError(resp); await LoadAsync(); return; }
         Toasts.Ok("分组已删除");
         await LoadAsync();
     }
@@ -593,6 +599,7 @@ else
 
     private async Task SavePlan()
     {
+        if (saving || !showPlanModal) return;
         saving = true; planFieldErrors.Clear();
         try
         {
@@ -603,12 +610,18 @@ else
             if (resp.IsSuccessStatusCode) { showPlanModal = false;  Toasts.Ok("套餐已保存"); await LoadAsync(); }
             else if (!await ShowFieldErrors(resp, planFieldErrors)) await ToastError(resp);
         }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
         finally { saving = false; }
     }
 
     private async Task DeletePlan(int id)
     {
-        await Http.DeleteAsync($"/admin/subscription-plans/{id}");
+        if (confirm is null || !await confirm.ShowAsync("确定删除此订阅套餐？", "删除套餐", "删除")) return;
+        using var resp = await Http.DeleteAsync($"/admin/subscription-plans/{id}");
+        if (!resp.IsSuccessStatusCode) { await ToastError(resp); await LoadAsync(); return; }
         Toasts.Ok("套餐已删除");
         await LoadAsync();
     }
@@ -651,7 +664,7 @@ else
         saving = true;
         try
         {
-            var resp = await Http.PutAsJsonAsync($"/admin/groups/{ratesGroup.Id}/user-rates", new { userId = rateUserId, rateMultiplier = (decimal?)rateValue });
+            using var resp = await Http.PutAsJsonAsync($"/admin/groups/{ratesGroup.Id}/user-rates", new { userId = rateUserId, rateMultiplier = (decimal?)rateValue });
             if (resp.IsSuccessStatusCode)
             {
                 await LoadRates();
@@ -659,16 +672,29 @@ else
             }
             else if (!await ShowFieldErrors(resp, rateFieldErrors)) await ToastError(resp);
         }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
         finally { saving = false; }
     }
 
     private async Task RemoveUserRate(int uid)
     {
-        if (ratesGroup is null) return;
-        var resp = await Http.PutAsJsonAsync($"/admin/groups/{ratesGroup.Id}/user-rates", new { userId = uid, rateMultiplier = (decimal?)null });
-        if (resp.IsSuccessStatusCode)
-            await LoadRates();
-        else if (!await ShowFieldErrors(resp, rateFieldErrors)) await ToastError(resp);
+        if (ratesGroup is null || saving || !showRatesModal) return;
+        saving = true;
+        try
+        {
+            using var resp = await Http.PutAsJsonAsync($"/admin/groups/{ratesGroup.Id}/user-rates",
+                new { userId = uid, rateMultiplier = (decimal?)null });
+            if (resp.IsSuccessStatusCode) await LoadRates();
+            else if (!await ShowFieldErrors(resp, rateFieldErrors)) await ToastError(resp);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
+        finally { saving = false; }
     }
 
     // 解析 {errors:{field:message}} 的 400 响应并挂到对应字段；已处理返回 true。

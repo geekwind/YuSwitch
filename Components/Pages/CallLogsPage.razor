@@ -146,10 +146,8 @@ else
     private UsageFilterBar.FilterValues filter = new(24, "", "", "", "", "");
     private bool autoRefresh = true;
     private string? _circuitId;
-    private const string _pageKey = "logs";
-    private const string _userKey = "shared";  // single-user mode: all tabs share
+    private bool disposed;
     private Action<Services.NotificationContext?>? _refreshCallback;
-    private Action<Services.SyncEvent>? _syncCallback;
 
     protected override async Task OnInitializedAsync()
     {
@@ -194,26 +192,25 @@ else
             }
         });
 
-        // Set up cross-tab sync callback
-        _syncCallback = (evt) => InvokeAsync(() =>
-        {
-            if (evt.Page == _pageKey)
-            {
-                if (evt.AutoRefresh.HasValue)
-                    autoRefresh = evt.AutoRefresh.Value;
-                StateHasChanged();
-            }
-        });
-
-        // Subscribe to new-log notifications and cross-tab sync
-        if (!string.IsNullOrEmpty(_circuitId))
-        {
-            Notifications.Subscribe(_circuitId, "new-log", _refreshCallback);
-            Notifications.RegisterUserConnection(_circuitId, _userKey);
-            Notifications.RegisterSyncCallback(_userKey, _syncCallback);
-        }
-
+        Notifications.Subscribe(_circuitId, "new-log", _refreshCallback);
         await LoadAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _circuitId is null) return;
+        string browserId;
+        try { browserId = await Js.InvokeAsync<string>("egLogTabGroup", _circuitId); }
+        catch (JSDisconnectedException) { return; }
+        catch (JSException) { browserId = _circuitId; }
+        if (disposed) return;
+        autoRefresh = Notifications.RegisterLogTab(_circuitId, browserId, value => _ = InvokeAsync(() =>
+        {
+            if (disposed) return;
+            autoRefresh = value;
+            StateHasChanged();
+        }));
+        StateHasChanged();
     }
 
     /// <summary>True while the window is still near the top, i.e. prepending
@@ -329,7 +326,7 @@ else
 
     public void Dispose()
     {
-        // Unsubscribe when component is disposed
+        disposed = true;
         if (!string.IsNullOrEmpty(_circuitId))
         {
             Notifications.Unsubscribe(_circuitId, "new-log");
@@ -340,21 +337,12 @@ else
     private async Task OnFilter(UsageFilterBar.FilterValues f)
     {
         filter = f; page = 0; pendingNew = 0; await LoadAsync();
-        // Sync auto-refresh state to other tabs
-        Notifications.BroadcastSync(_userKey, new Services.SyncEvent
-        {
-            EventType = "filter", Page = _pageKey, AutoRefresh = autoRefresh
-        });
     }
 
     private void OnAutoRefreshChanged(bool value)
     {
         autoRefresh = value;
-        // Sync auto-refresh toggle to other tabs
-        Notifications.BroadcastSync(_userKey, new Services.SyncEvent
-        {
-            EventType = "autoRefresh", Page = _pageKey, AutoRefresh = value
-        });
+        if (_circuitId is not null) Notifications.SetLogAutoRefresh(_circuitId, value);
     }
 
     private async Task ChangePage(PaginationEventArgs args)

@@ -114,6 +114,52 @@ public class BillingAndAdminTests
     }
 
     [Fact]
+    public void LogTabAutoRefresh_SyncsAllPeersAndCleansUpClosedTabs()
+    {
+        var notifications = new RealtimeNotificationService();
+        var calls = new List<string>();
+        Assert.True(notifications.RegisterLogTab("a", "first", _ => calls.Add("a")));
+        notifications.RegisterLogTab("b", "first", _ => calls.Add("b"));
+        notifications.RegisterLogTab("c", "second", _ => calls.Add("c"));
+        notifications.RegisterLogTab("d", "first", _ => calls.Add("d"));
+        notifications.SetLogAutoRefresh("a", false);
+        Assert.Equal(new[] { "b", "d" }, calls.OrderBy(s => s));
+        Assert.False(notifications.RegisterLogTab("e", "first", _ => calls.Add("e")));
+        notifications.UnsubscribeAll("b");
+        calls.Clear();
+        notifications.SetLogAutoRefresh("d", true);
+        Assert.Equal(new[] { "a", "e" }, calls.OrderBy(s => s));
+        foreach (var id in new[] { "a", "c", "d", "e" }) notifications.UnsubscribeAll(id);
+        Assert.Empty(notifications.GetLogTabCounts());
+    }
+
+    [Fact]
+    public async Task Adjustment_RetriesAreScopedToOneUserAndOneOperation()
+    {
+        await using var dbf = new BillingFileSqliteTestFactory();
+        await using (var db = await dbf.CreateDbContextAsync())
+            await db.Database.EnsureCreatedAsync();
+
+        var users = new UserService(dbf);
+        var first = await users.CreateUserAsync("first@example.com", "first", "StrongPassword123!", initialBalanceCents: 0);
+        var second = await users.CreateUserAsync("second@example.com", "second", "StrongPassword123!", initialBalanceCents: 0);
+        var op = Guid.NewGuid();
+        var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() =>
+            users.AdjustBalanceAsync(first.Id, 150, operationId: op))));
+        Assert.All(results, r => Assert.True(r.Ok));
+        Assert.Single(results.Select(r => r.Entry!.Id).Distinct());
+        Assert.Equal("operation_conflict", (await users.AdjustBalanceAsync(first.Id, 151, operationId: op)).Status);
+        Assert.Equal("operation_conflict", (await users.AdjustBalanceAsync(first.Id, 150, note: "changed", operationId: op)).Status);
+        Assert.Equal(150, (await users.AdjustBalanceAsync(second.Id, 150, operationId: op)).Balance);
+        Assert.Equal(300, (await users.AdjustBalanceAsync(first.Id, 150, operationId: Guid.NewGuid())).Balance);
+        Assert.Equal("amount_overflow", (await users.AdjustBalanceAsync(first.Id, long.MaxValue)).Status);
+        Assert.Null(BillingPrecision.TryConvertToAtomic(decimal.MaxValue, "USD", 7.2m));
+        await using var verify = await dbf.CreateDbContextAsync();
+        Assert.Equal(300, await verify.Users.Where(u => u.Id == first.Id).Select(u => u.Balance).SingleAsync());
+        Assert.Equal(2, await verify.CreditLedger.CountAsync(e => e.UserId == first.Id && e.Kind == "recharge"));
+    }
+
+    [Fact]
     public async Task UserService_CreateAndConcurrentAdjustments_MaintainConsistentBalanceAndLedger()
     {
         await using var dbf = new BillingFileSqliteTestFactory();

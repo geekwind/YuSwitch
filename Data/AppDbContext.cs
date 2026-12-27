@@ -91,7 +91,11 @@ public class AppDbContext : DbContext
             e.HasIndex(x => x.Phone).IsUnique().HasFilter("\"Phone\" IS NOT NULL");
         });
         b.Entity<UserSessionEntity>(e => { e.HasIndex(x => x.TokenHash).IsUnique(); e.HasIndex(x => new { x.UserId, x.ExpiresAt }); });
-        b.Entity<CreditLedgerEntry>(e => { e.HasIndex(x => new { x.UserId, x.CreatedAt }); });
+        b.Entity<CreditLedgerEntry>(e =>
+        {
+            e.HasIndex(x => new { x.UserId, x.CreatedAt });
+            e.HasIndex(x => new { x.UserId, x.OperationId }).IsUnique().HasFilter("OperationId IS NOT NULL");
+        });
         b.Entity<BillingIdempotencyEntity>(e =>
         {
             e.HasIndex(x => new { x.UserId, x.ApiKeyId, x.IdempotencyKey }).IsUnique();

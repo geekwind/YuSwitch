@@ -331,10 +331,19 @@ public class Sub2ApiBillingFeaturesTests
         }
 
         var subSvc = new SubscriptionService(dbf);
-        var purchase = await subSvc.PurchasePlanAsync(userId, planId);
+        var purchaseId = Guid.NewGuid();
+        var stale = await subSvc.PurchasePlanAsync(userId, planId, operationId: purchaseId, planVersion: "outdated");
+        Assert.Equal("plan_changed", stale.Status);
+        var purchase = await subSvc.PurchasePlanAsync(userId, planId, operationId: purchaseId);
         Assert.True(purchase.Ok);
         Assert.Equal(BillingPrecision.ToAtomicCny(70.1m), purchase.NewBalance);
         Assert.NotNull(purchase.Subscription);
+        var retry = await subSvc.PurchasePlanAsync(userId, planId, operationId: purchaseId);
+        Assert.True(retry.Ok);
+        Assert.Equal(purchase.NewBalance, retry.NewBalance);
+        Assert.Equal(purchase.Subscription.ExpiresAt, retry.Subscription!.ExpiresAt);
+        var conflict = await subSvc.PurchasePlanAsync(userId, planId + 1, operationId: purchaseId);
+        Assert.Equal("operation_conflict", conflict.Status);
 
         var config = new ConfigService(dbf);
         await config.ReloadAsync();

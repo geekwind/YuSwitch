@@ -677,7 +677,10 @@ public static class AdminEndpoints
         string? Reference,
         string? Note,
         decimal? AmountYuan = null,
-        string? Currency = null);
+        string? Currency = null)
+    {
+        public Guid? OperationId { get; init; }
+    }
 
     private static async Task<IResult> ListUsers(
         [FromServices] IDbContextFactory<AppDbContext> dbf, CancellationToken ct)
@@ -736,9 +739,13 @@ public static class AdminEndpoints
         [FromServices] UserService users,
         CancellationToken ct)
     {
-        var initialAtomic = body.InitialBalanceYuan is { } yuan
-            ? BillingPrecision.ToAtomicCny(yuan)
-            : body.InitialBalanceCents;
+        var initialAtomic = body.InitialBalanceCents;
+        if (body.InitialBalanceYuan is { } yuan)
+        {
+            if (BillingPrecision.TryConvertToAtomic(yuan) is not { } initial)
+                return ValidationError(new() { ["initialBalanceCents"] = "初始余额超出可用范围" });
+            initialAtomic = initial;
+        }
         var errors = new Dictionary<string, string>();
         if (string.IsNullOrWhiteSpace(body.Email) || !body.Email.Contains('@'))
             errors["email"] = "请输入合法的邮箱地址";
@@ -875,8 +882,9 @@ public static class AdminEndpoints
         long deltaAtomic;
         if (body.AmountYuan is { } yuan)
         {
-            var converted = BillingPrecision.ConvertCurrencyAmount(yuan, body.Currency, settings.UsdToCnyRate);
-            deltaAtomic = BillingPrecision.ToAtomicCny(converted);
+            if (BillingPrecision.TryConvertToAtomic(yuan, body.Currency, settings.UsdToCnyRate) is not { } atomic)
+                return ValidationError(new() { ["amountCents"] = "变动金额超出可用范围" });
+            deltaAtomic = atomic;
         }
         else
         {
@@ -884,7 +892,7 @@ public static class AdminEndpoints
         }
 
         var result = await users.AdjustBalanceAsync(
-            id, deltaAtomic, body.Kind ?? "recharge", body.Reference, body.Note, ct);
+            id, deltaAtomic, body.Kind ?? "recharge", body.Reference, body.Note, ct, body.OperationId);
         return result.Status switch
         {
             "ok" => Results.Json(new
@@ -906,6 +914,8 @@ public static class AdminEndpoints
                 },
             }, AdminJsonOpts),
             "not_found" => Results.NotFound(),
+            "operation_conflict" => Results.Conflict(new { error = "这次调账已入账，请关闭窗口并核对流水。" }),
+            "amount_overflow" => ValidationError(new() { ["amountCents"] = "入账后余额超出可用范围" }),
             "invalid_amount" => ValidationError(new() { ["amountCents"] = "变动金额不能为 0" }),
             "invalid_kind" => ValidationError(new() { ["kind"] = "类型仅支持 recharge / grant / adjustment / refund" }),
             "insufficient_balance" => ValidationError(new() { ["amountCents"] = $"扣减后余额不能为负数（当前余额 {BillingPrecision.FormatCny(result.Balance)}）" }),

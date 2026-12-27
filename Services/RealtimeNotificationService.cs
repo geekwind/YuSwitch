@@ -36,19 +36,6 @@ public class NotificationContext
 }
 
 /// <summary>
-/// Cross-tab sync event: when a user changes filters/auto-refresh in one tab,
-/// the same event is broadcast to all tabs sharing the same user key.
-/// </summary>
-public class SyncEvent
-{
-    public string EventType { get; set; } = "";       // "filter" | "autoRefresh" | "navigate"
-    public string Page { get; set; } = "";             // "home" | "logs" | "usage"
-    public string? FilterJson { get; set; }            // serialized filter values
-    public bool? AutoRefresh { get; set; }             // auto-refresh toggle state
-    public DateTime Timestamp { get; set; }
-}
-
-/// <summary>
 /// Enhanced real-time notification service with smart filtering capabilities
 /// and cross-tab synchronization.
 /// </summary>
@@ -70,83 +57,54 @@ public class RealtimeNotificationService
     // — live views prepend them one by one.
     private readonly ConcurrentDictionary<string, ConcurrentQueue<NotificationContext?>> _pendingBatch = new();
 
-    // Cross-tab sync: user key -> set of connection IDs (tabs) for that user
-    private readonly ConcurrentDictionary<string, HashSet<string>> _userConnections = new();
-    // Cross-tab sync: connection ID -> user key (reverse lookup)
-    private readonly ConcurrentDictionary<string, string> _connectionUser = new();
-    // Cross-tab sync callbacks: user key -> callback
-    private readonly ConcurrentDictionary<string, Action<SyncEvent>> _syncCallbacks = new();
-
     private const int DefaultDebounceMs = 500;
 
-    /// <summary>
-    /// Associate a connection with a user key for cross-tab sync.
-    /// Multiple tabs (connections) sharing the same user key will receive
-    /// each other's sync events.
-    /// </summary>
-    public void RegisterUserConnection(string connectionId, string userKey)
+    // A browser can have several live circuits. Do not share a setting across browsers.
+    private sealed class LogTabs
     {
-        if (string.IsNullOrEmpty(connectionId) || string.IsNullOrEmpty(userKey))
-            return;
-
-        _connectionUser[connectionId] = userKey;
-        _userConnections.AddOrUpdate(userKey,
-            new HashSet<string> { connectionId },
-            (key, existing) =>
-            {
-                lock (existing) { existing.Add(connectionId); }
-                return existing;
-            });
+        public bool AutoRefresh { get; set; } = true;
+        public Dictionary<string, Action<bool>> Listeners { get; } = new();
     }
 
-    /// <summary>
-    /// Unregister a connection from cross-tab sync (on dispose).
-    /// </summary>
-    public void UnregisterUserConnection(string connectionId)
-    {
-        if (string.IsNullOrEmpty(connectionId))
-            return;
+    private readonly Dictionary<string, LogTabs> _logTabs = new();
+    private readonly Dictionary<string, string> _tabBrowsers = new();
 
-        if (_connectionUser.TryRemove(connectionId, out var userKey))
+    public bool RegisterLogTab(string connectionId, string browserId, Action<bool> onChanged)
+    {
+        lock (_logTabs)
         {
-            if (_userConnections.TryGetValue(userKey, out var conns))
-            {
-                lock (conns) { conns.Remove(connectionId); }
-                if (conns.Count == 0)
-                {
-                    _userConnections.TryRemove(userKey, out _);
-                    _syncCallbacks.TryRemove(userKey, out _);
-                }
-            }
+            RemoveLogTab(connectionId);
+            if (!_logTabs.TryGetValue(browserId, out var tabs))
+                _logTabs[browserId] = tabs = new();
+            tabs.Listeners[connectionId] = onChanged;
+            _tabBrowsers[connectionId] = browserId;
+            return tabs.AutoRefresh;
         }
     }
 
-    /// <summary>
-    /// Register a sync callback for a user key. When BroadcastSync is called
-    /// with the same user key, this callback will be invoked on all tabs.
-    /// </summary>
-    public void RegisterSyncCallback(string userKey, Action<SyncEvent> callback)
+    private void RemoveLogTab(string connectionId)
     {
-        if (string.IsNullOrEmpty(userKey))
-            return;
-        _syncCallbacks[userKey] = callback;
+        if (!_tabBrowsers.Remove(connectionId, out var browserId)) return;
+        var tabs = _logTabs[browserId];
+        tabs.Listeners.Remove(connectionId);
+        if (tabs.Listeners.Count == 0) _logTabs.Remove(browserId);
     }
 
-    /// <summary>
-    /// Broadcast a sync event to all tabs sharing the same user key.
-    /// </summary>
-    public void BroadcastSync(string userKey, SyncEvent evt)
+    public void SetLogAutoRefresh(string connectionId, bool enabled)
     {
-        if (string.IsNullOrEmpty(userKey) || evt is null)
-            return;
-
-        if (_syncCallbacks.TryGetValue(userKey, out var cb))
+        Action<bool>[] listeners;
+        lock (_logTabs)
         {
-            try { cb.Invoke(evt); }
-            catch (Exception ex)
-            {
-                _log?.LogWarning(ex, "Sync callback error");
-            }
+            if (!_tabBrowsers.TryGetValue(connectionId, out var browserId)) return;
+            var tabs = _logTabs[browserId];
+            tabs.AutoRefresh = enabled;
+            listeners = tabs.Listeners.Where(pair => pair.Key != connectionId)
+                .Select(pair => pair.Value).ToArray();
+        }
+        foreach (var listener in listeners)
+        {
+            try { listener(enabled); }
+            catch (Exception ex) { _log?.LogWarning(ex, "Log tab sync failed"); }
         }
     }
 
@@ -209,7 +167,7 @@ public class RealtimeNotificationService
         }
 
         // Also clean up cross-tab sync registration
-        UnregisterUserConnection(connectionId);
+        lock (_logTabs) RemoveLogTab(connectionId);
     }
 
     /// <summary>
@@ -366,19 +324,13 @@ public class RealtimeNotificationService
         return result;
     }
 
-    /// <summary>
-    /// Get all user keys and their connection counts (for admin/debug page).
-    /// </summary>
-    public Dictionary<string, int> GetUserConnectionCounts()
+    public Dictionary<string, int> GetLogTabCounts()
     {
-        var result = new Dictionary<string, int>();
-        foreach (var kv in _userConnections)
+        lock (_logTabs)
         {
-            lock (kv.Value)
-            {
-                result[kv.Key] = kv.Value.Count;
-            }
+            // Only counts are needed by the monitoring page. Keep the storage IDs private.
+            return _logTabs.Values.Select((tabs, i) => (Name: $"浏览器 {i + 1}", Count: tabs.Listeners.Count))
+                .ToDictionary(x => x.Name, x => x.Count);
         }
-        return result;
     }
 }

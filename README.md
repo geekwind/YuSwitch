@@ -260,6 +260,14 @@ dotnet run -f net10.0 -- --urls "http://localhost:5078"
 4. 在「API Key」中创建客户端密钥，需要按用户计费时同时选择用户和分组
 5. 打开「接口测试」，选择客户端密钥和模型试发请求
 
+### 调账、订阅与重试
+
+首次启动新版前，建议停服备份 SQLite 数据库。应用会给 `CreditLedger` 增加可空的 `OperationId` 列和按用户建立的唯一索引。旧流水保留原值，无须手工补单号。
+
+- 管理员通过 `POST /admin/users/{id}/credits` 调账时，可在 JSON 中传入本次操作的 `operationId`（UUID）。同一用户重试时沿用该值和原请求内容。服务端返回原流水和当前余额，重复使用同一 ID 提交不同金额或备注会返回 HTTP 409。每次独立调账使用新 ID。`reference` 仅用作业务参考单号。
+- 门户调用 `GET /client/subscriptions` 后，从所选套餐读取 `purchaseId` 和 `planVersion`。购买时向 `POST /client/subscriptions/purchase` 提交 `planId`、`operationId`（取自 `purchaseId`）和 `planVersion`。如果管理员在确认前修改了套餐，接口返回 HTTP 409，用户应刷新并重新确认。重试已成功的同一笔购买不会重复扣款或延长订阅。
+- 内置界面自动传入这些字段。旧客户端仍可省略它们，但没有操作 ID 的请求按独立交易处理。连接中断后请先核对流水，避免重新开单。
+
 ### 界面开发与测试
 
 管理控制台使用 Ant Design Blazor 1.6.2。登录页和用户门户使用独立的 React Ant Design 构建，避免匿名浏览器依赖管理员的 Blazor 连接。仓库包含编译后的本地静态资源，普通构建无须安装 Node.js。

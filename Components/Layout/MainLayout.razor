@@ -6,7 +6,11 @@
 @using Microsoft.JSInterop
 @implements IDisposable
 
-<div class="page">
+@if (!RendererInfo.IsInteractive)
+{
+    <div class="eg-connecting" role="status"><AntDesign.Spin Size="AntDesign.SpinSize.Small" /> 正在连接管理服务…</div>
+}
+<div class="page" inert="@(!RendererInfo.IsInteractive)">
     <aside class="sidebar" aria-label="主导航">
         <NavMenu />
     </aside>
@@ -21,7 +25,9 @@
             </span>
             <RealtimeStatus />
             <a class="console-link" href="portal" target="_blank" title="打开终端用户自助门户">用户门户 ↗</a>
-            <a class="console-link" href="/admin/logout" data-enhance-nav="false" title="退出管理员登录">退出</a>
+            @* Logout is a full navigation. Avoid queuing document-level Ant clicks on the closing circuit. *@
+            <a class="console-link" href="/admin/logout" data-enhance-nav="false"
+               onclick="event.stopPropagation()" title="退出管理员登录">退出</a>
             <AntDesign.Button Class="eg-theme-toggle" AriaLabel="@(isDark ? "切换到浅色主题" : "切换到深色主题")" OnClick="ToggleTheme">
                 <Icon Name="@(isDark ? "sun" : "moon")" Size="14" />
             </AntDesign.Button>

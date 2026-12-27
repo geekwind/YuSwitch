@@ -1,11 +1,13 @@
 @page "/settings"
 @inject HttpClient Http
+@inject IHttpClientFactory ClientFactory
 @inject IJSRuntime JS
 @inject AppSettingsService Settings
 @inject AppVersionService AppInfo
 @inject ToastService Toasts
 
 <PageTitle>@Settings.AppName · 设置</PageTitle>
+<ConfirmDialog @ref="confirm" />
 
 <div class="eg-pagehead">
     <div>
@@ -161,7 +163,7 @@
                     </div>
                     @if (restartMsg != null)
                     {
-                        <AntDesign.Alert Type="AntDesign.AlertType.Info" ShowIcon="true" Class="console-alert py-2 small mt-3 mb-0">
+                        <AntDesign.Alert Type="@(restartFailed ? AntDesign.AlertType.Error : AntDesign.AlertType.Info)" ShowIcon="true" Class="console-alert py-2 small mt-3 mb-0">
                             <MessageTemplate>@restartMsg</MessageTemplate>
                         </AntDesign.Alert>
                     }
@@ -349,7 +351,7 @@
                         <AntDesign.Button OnClick="ExportConfig" Disabled="@exporting">
                             @if (exporting) { <AntDesign.Spin Size="AntDesign.SpinSize.Small" /> } else { <text>导出配置</text> }
                         </AntDesign.Button>
-                        <LocalFileButton Label="导入配置" OnChange="ImportConfig" Accept=".json" />
+                        <LocalFileButton Label="导入配置" Disabled="@importing" OnChange="ImportConfig" Accept=".json" />
                     </div>
                     @if (importMsg != null)
                     {
@@ -379,7 +381,10 @@
     private bool adminTokenSet;
     private string wsTavilyKey = "";
     private bool wsTavilyKeySet;
+    private ConfirmDialog? confirm;
     private bool saving;
+    private bool importing;
+    private bool restartFailed;
     private bool saved;
     private bool restarting;
     private string? restartMsg;
@@ -482,7 +487,10 @@
             wsTavilyKeySet = !string.IsNullOrEmpty(Settings.WebSearchTavilyKey);
             Toasts.Ok("搜索密钥已保存");
         }
-        catch (HttpRequestException) { Toasts.Error("无法连接网关，请重试。"); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
         finally { saving = false; }
     }
 
@@ -544,7 +552,10 @@
             }
             Toasts.Ok("设置已保存");
         }
-        catch (HttpRequestException) { Toasts.Error("无法连接网关，请重试。"); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
         finally { saving = false; }
     }
 
@@ -552,7 +563,10 @@
     // window with new settings; in a browser the circuit will drop — refresh.
     private async Task Restart()
     {
+        if (saving || restarting || confirm is null ||
+            !await confirm.ShowAsync("重启会中断当前连接，请先保存更改。", "重启服务", "确认重启")) return;
         restarting = true;
+        restartFailed = false;
         restartMsg = null;
         try
         {
@@ -563,14 +577,15 @@
             }
             else
             {
+                restartFailed = true;
                 restartMsg = "重启失败：" + await resp.Content.ReadAsStringAsync();
                 restarting = false;
             }
         }
         catch (Exception)
         {
-            // The connection usually drops as the process exits — that's fine.
-            restartMsg = "重启请求已发出（连接中断属正常现象）。桌面模式会重开窗口；浏览器请手动刷新。";
+            restartFailed = true;
+            restartMsg = "连接中断，无法确认重启结果，请刷新页面核对服务状态。";
             restarting = false;
         }
     }
@@ -578,6 +593,7 @@
     // Checks GitHub Releases for a newer single-file binary and shows the result.
     private async Task CheckUpdate()
     {
+        if (updateChecking || updateApplying) return;
         updateChecking = true;
         updateMsg = null;
         try
@@ -618,17 +634,22 @@
         }
     }
 
-    // Applies the update: the download runs inside the (long) request; once the
-    // response returns the process restarts, so a dropped connection = success.
     private async Task ApplyUpdate()
     {
+        if (updateApplying || updateChecking || !updateAvailable || confirm is null ||
+            !await confirm.ShowAsync("下载并安装更新后将重启服务。", "安装更新", "确认更新")) return;
         updateApplying = true;
         updateMsg = "正在下载并校验更新（几十 MB，请稍候）…";
         updateAlert = "alert-info";
         try
         {
-            Http.Timeout = TimeSpan.FromMinutes(10);
-            var resp = await Http.PostAsync("/admin/system/update/apply", null);
+            // The scoped client already issued requests and its Timeout cannot be changed.
+            using var client = ClientFactory.CreateClient("admin-update");
+            client.BaseAddress = Http.BaseAddress;
+            client.Timeout = TimeSpan.FromMinutes(10);
+            if (!string.IsNullOrEmpty(Settings.AdminToken))
+                client.DefaultRequestHeaders.Add(YuSwitch.Middleware.AdminAuthMiddleware.HeaderName, Settings.AdminToken);
+            using var resp = await client.PostAsync("/admin/system/update/apply", null);
             if (resp.IsSuccessStatusCode)
             {
                 updateMsg = "更新已下载并校验，应用正在重启…（桌面模式会自动重开窗口；浏览器请手动刷新页面）";
@@ -643,9 +664,8 @@
         }
         catch (Exception)
         {
-            // The connection usually drops as the process exits — that's fine.
-            updateMsg = "更新已触发，应用正在重启…（桌面模式会自动重开窗口；浏览器请手动刷新页面）";
-            updateAlert = "alert-success";
+            updateMsg = "无法确认更新结果，请重新连接并检查当前版本。";
+            updateAlert = "alert-danger";
             updateApplying = false;
         }
     }
@@ -654,10 +674,11 @@
 
     private async Task SaveProbe()
     {
+        if (saving) return;
         saving = true;
         try
         {
-            var resp = await Http.PutAsJsonAsync("/admin/settings", new Dictionary<string, string>
+            using var resp = await Http.PutAsJsonAsync("/admin/settings", new Dictionary<string, string>
             {
                 [AppSettingsService.KeyHealthProbeEnabled] = probeEnabled ? "true" : "false",
                 [AppSettingsService.KeyHealthProbeIntervalS] =
@@ -672,6 +693,10 @@
             {
                 Toasts.Error(await resp.Content.ReadAsStringAsync());
             }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
         }
         finally { saving = false; }
     }
@@ -688,11 +713,12 @@
 
     private async Task SaveTuning()
     {
+        if (saving) return;
         saving = true;
         try
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            var resp = await Http.PutAsJsonAsync("/admin/settings", new Dictionary<string, string>
+            using var resp = await Http.PutAsJsonAsync("/admin/settings", new Dictionary<string, string>
             {
                 [AppSettingsService.KeyLbEwmaAlpha] = ParseD(lbEwmaAlpha, 0.3, 0.01, 1.0).ToString(inv),
                 [AppSettingsService.KeyBreakerFailureThreshold] = ParseI(breakerFailureThreshold, 3, 1, 100).ToString(),
@@ -726,15 +752,20 @@
                 Toasts.Error(await resp.Content.ReadAsStringAsync());
             }
         }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
         finally { saving = false; }
     }
 
     private async Task ClearToken()
     {
+        if (saving) return;
         saving = true;
         try
         {
-            var resp = await Http.PutAsJsonAsync("/admin/settings", new Dictionary<string, string>
+            using var resp = await Http.PutAsJsonAsync("/admin/settings", new Dictionary<string, string>
             {
                 [AppSettingsService.KeyAdminToken] = "",
             });
@@ -744,16 +775,22 @@
                 adminTokenSet = false;
                 Toasts.Ok("管理令牌已清除");
             }
+            else Toasts.Error("管理令牌清除失败，请刷新后核对。");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
         }
         finally { saving = false; }
     }
 
     private async Task ClearWsKey()
     {
+        if (saving) return;
         saving = true;
         try
         {
-            var resp = await Http.PutAsJsonAsync("/admin/settings", new Dictionary<string, string>
+            using var resp = await Http.PutAsJsonAsync("/admin/settings", new Dictionary<string, string>
             {
                 [AppSettingsService.KeyWebSearchTavilyKey] = "",
             });
@@ -763,12 +800,18 @@
                 wsTavilyKeySet = false;
                 Toasts.Ok("搜索密钥已清除");
             }
+            else Toasts.Error("搜索密钥清除失败，请刷新后核对。");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
         }
         finally { saving = false; }
     }
 
     private async Task ExportConfig()
     {
+        if (exporting) return;
         exporting = true;
         try
         {
@@ -789,6 +832,7 @@
 
     private async Task ImportConfig(InputFileChangeEventArgs e)
     {
+        if (importing) return;
         importMsg = null;
         var file = e.File;
         if (file is null) return;
@@ -797,6 +841,7 @@
             Toasts.Error("文件过大（>5MB），不是有效的配置导出文件。");
             return;
         }
+        importing = true;
         try
         {
             await using var stream = file.OpenReadStream(5 * 1024 * 1024);
@@ -819,6 +864,7 @@
         {
             Toasts.Error("导入失败：" + ex.Message);
         }
+        finally { importing = false; }
     }
 
     private class ImportResult

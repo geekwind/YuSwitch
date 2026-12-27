@@ -20,6 +20,12 @@ public static class BillingPrecision
     public static long ToAtomicCny(decimal cny) =>
         (long)decimal.Round(cny * Scale, 0, MidpointRounding.AwayFromZero);
 
+    public static long? TryConvertToAtomic(decimal amount, string? currency = null, decimal rate = DefaultUsdToCnyRate)
+    {
+        try { return ToAtomicCny(ConvertCurrencyAmount(amount, currency, rate)); }
+        catch (OverflowException) { return null; }
+    }
+
     public static long? ToAtomicCnyNullable(decimal? cny) =>
         cny is { } v && v > 0 ? ToAtomicCny(v) : null;
 

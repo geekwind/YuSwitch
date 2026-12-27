@@ -6,6 +6,7 @@
 @using YuSwitch.Services
 
 <PageTitle>模型定价</PageTitle>
+<ConfirmDialog @ref="confirm" />
 
 @if (loadFailed)
 {
@@ -397,6 +398,7 @@ else
 }
 
 @code {
+    private ConfirmDialog? confirm;
     private bool loadFailed;
     private static bool UsesCatalog(PricingRow m) =>
         m.InputPricePer1M == 0 &&
@@ -518,6 +520,7 @@ else
 
     private async Task AddCatalog()
     {
+        if (saving) return;
         catFieldErrors.Clear();
         if (string.IsNullOrWhiteSpace(catModel))
         {
@@ -526,12 +529,16 @@ else
         }
         saving = true;
         try { await AddCatalogCore(); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
         finally { saving = false; }
     }
 
     private async Task AddCatalogCore()
     {
-        var resp = await Http.PostAsJsonAsync("/admin/pricing-catalog", new ModelPriceEntity
+        using var resp = await Http.PostAsJsonAsync("/admin/pricing-catalog", new ModelPriceEntity
         {
             ModelName = catModel.Trim(), Currency = catCurrency,
             InputPricePer1M = catIn, OutputPricePer1M = catOut,
@@ -545,17 +552,19 @@ else
 
     private async Task DeleteCatalog(int id)
     {
-        var resp = await Http.DeleteAsync($"/admin/pricing-catalog/{id}");
+        if (confirm is null || !await confirm.ShowAsync("确定删除此模型的全局定价？", "删除定价", "删除")) return;
+        using var resp = await Http.DeleteAsync($"/admin/pricing-catalog/{id}");
         if (resp.IsSuccessStatusCode) { Toasts.Ok("已删除"); await LoadAsync(); }
         else await ToastError(resp);
     }
 
     private async Task ImportLiteLlm()
     {
+        if (saving || !showImport) return;
         saving = true;
         try
         {
-            var resp = await Http.PostAsJsonAsync("/admin/pricing-catalog/import-litellm", new { json = litellmJson, overwrite = importOverwrite });
+            using var resp = await Http.PostAsJsonAsync("/admin/pricing-catalog/import-litellm", new { json = litellmJson, overwrite = importOverwrite });
             if (resp.IsSuccessStatusCode)
             {
                 var r = await resp.Content.ReadFromJsonAsync<ImportResp>();
@@ -565,6 +574,10 @@ else
                 await LoadAsync();
             }
             else if (!await ShowFieldErrors(resp, importFieldErrors)) await ToastError(resp);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
         }
         finally { saving = false; }
     }
@@ -594,10 +607,11 @@ else
 
     private async Task SaveEdit()
     {
+        if (saving || editingId == 0) return;
         saving = true; rowFieldErrors.Clear();
         try
         {
-            var resp = await Http.PutAsJsonAsync($"/admin/models/{editRow.Id}", new ModelEntity
+            using var resp = await Http.PutAsJsonAsync($"/admin/models/{editRow.Id}", new ModelEntity
             {
                 Id = editRow.Id, ServiceId = editRow.ServiceId, ModelName = editRow.ModelName, UpstreamModel = editRow.UpstreamModel,
                 Aliases = editRow.Aliases, Enabled = editRow.Enabled,
@@ -618,6 +632,10 @@ else
             });
             if (resp.IsSuccessStatusCode) { editingId = 0; Toasts.Ok("模型价格已保存"); await LoadAsync(); }
             else if (!await ShowFieldErrors(resp, rowFieldErrors)) await ToastError(resp);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
         }
         finally { saving = false; }
     }

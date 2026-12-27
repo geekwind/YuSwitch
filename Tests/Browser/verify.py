@@ -684,8 +684,12 @@ def workflows(b, out, server):
         click("购买/续期")
         shot("portal-buy")
         check_confirmation("¥20.00")
-        click("确认购买", modal())
+        with p.expect_request("**/client/subscriptions/purchase") as purchase:
+            click("确认购买", modal())
         expect(row("订阅分组")).to_be_visible()
+        payload = purchase.value.post_data_json
+        assert payload["operationId"] and payload["planVersion"]
+        assert ctx.request.post(base + "/client/subscriptions/purchase", data=payload).ok
         shot("portal-subs")
         assert before - balance() == 200000000000
         for i, n in enumerate(["模型与单价", "调用记录", "余额流水"]):
@@ -852,6 +856,7 @@ def history_checks(b, root, server):
     db.close()
     print("history totals", logs, credits, flush=True)
     p.goto(base + "/logs")
+    expect(p.locator(".page:not([inert])")).to_be_visible()
     rows = p.locator(".ant-table-row:visible")
     expect(rows).to_have_count(100)
     capture(p, out, "logs-first")
@@ -862,6 +867,7 @@ def history_checks(b, root, server):
     capture(p, out, "logs-mobile")
     p.set_viewport_size(dict(width=1440, height=960))
     p.goto(base + "/users")
+    expect(p.locator(".page:not([inert])")).to_be_visible()
     p.locator("tr").filter(has_text="billing@example.com").get_by_text(
         "流水", exact=True
     ).click()
@@ -945,6 +951,144 @@ def history_checks(b, root, server):
     p.close()
 
 
+def adjustment_checks(b, root):
+    """Exercise touch input and delayed writes on this run's private database."""
+    import sqlite3
+
+    out = root / "adjustments"
+    out.mkdir()
+    p = b.new_page(viewport=dict(width=360, height=740), locale="zh-CN", has_touch=True)
+    p.set_default_timeout(6000)
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.goto(base + "/users")
+    p.wait_for_timeout(800)
+
+    def button(name, target=None):
+        return (
+            (target or p)
+            .locator("button:visible")
+            .filter(
+                has_text=re.compile(
+                    r"^\s*" + r"\s*".join(map(re.escape, name)) + r"\s*$"
+                )
+            )
+            .first
+        )
+
+    modal = p.locator(".ant-modal:visible").first
+    button("新建用户").tap()
+    p.locator("#cEmail").fill("qa-user@example.com")
+    p.locator("#cPassword").fill("dummy-test-123")
+    button("创建", modal).scroll_into_view_if_needed()
+    capture(p, out, "create")
+    button("创建", modal).tap()
+    row = p.locator("tr").filter(has_text="qa-user@example.com").first
+    expect(row).to_be_visible()
+    expect(p.locator(".eg-toast-wrap .ant-alert")).to_have_count(0, timeout=8000)
+    button("充值/调账", row).tap()
+    field = p.locator("#adjAmount_input")
+    modal.locator(".ant-radio-wrapper").filter(has_text="USD").tap()
+    expect(p.locator("#adjPreview")).to_contain_text("¥720.00")
+    capture(p, out, "usd")
+    modal.locator(".ant-radio-wrapper").filter(has_text="CNY").tap()
+    expect(p.locator("#adjPreview")).to_contain_text("¥100.00")
+    field.fill("1000000000")
+    field.press("Tab")
+    expect(modal.get_by_text("金额超出可用范围")).to_be_visible()
+    expect(button("确认入账", modal)).to_be_disabled()
+    capture(p, out, "range")
+    field.fill("100")
+    field.press("Tab")
+    p.locator("#adjReference").fill("qa-ref")
+    p.locator("#adjNote").fill("test")
+    ok = button("确认入账", modal)
+    ok.scroll_into_view_if_needed()
+    capture(p, out, "credit")
+    db = sqlite3.connect(root / "test.db")
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        ok.evaluate("el=>{el.click();el.click();el.click()}")
+        p.wait_for_timeout(550)
+        expect(button("入账中", modal)).to_be_visible()
+        capture(p, out, "pending")
+    finally:
+        db.rollback()
+    expect(modal).not_to_be_visible(timeout=10000)
+    p.wait_for_timeout(1450)
+    # Despite the three clicks only one ledger entry should commit.
+    capture(p, out, "success")
+    assert (
+        db.execute(
+            "SELECT Balance FROM Users WHERE Email='qa-user@example.com'"
+        ).fetchone()[0]
+        == 1000000000000
+    )
+    assert (
+        db.execute(
+            "SELECT count(*) FROM CreditLedger WHERE Reference='qa-ref'"
+        ).fetchone()[0]
+        == 1
+    )
+    db.close()
+    assert not errors, errors
+    p.close()
+
+
+def sync_checks(browser, root):
+    """Use separate profiles to check log tab sync and cleanup."""
+    out = root / "tabs"
+    out.mkdir()
+    contexts = [browser.new_context(locale="zh-CN") for _ in range(2)]
+    errors = []
+    try:
+        tabs = []
+        for i in (0, 0, 1, 0):
+            p = contexts[i].new_page()
+            p.on("pageerror", lambda e: errors.append(str(e)))
+            p.goto(base + "/logs")
+            expect(p.locator(".page:not([inert])")).to_be_visible()
+            p.wait_for_function("!!localStorage.getItem('eg-log-tab-group')")
+            tabs.append(p)
+        switches = [p.locator(".ant-switch:visible").first for p in tabs]
+
+        def check(value):
+            for idx, switch in enumerate(switches):
+                expect(switch).to_have_attribute(
+                    "aria-checked", "true" if idx == 2 or value else "false"
+                )
+
+        info = contexts[0].new_page()
+        info.on("pageerror", lambda e: errors.append(str(e)))
+        info.goto(base + "/realtime")
+        expect(info.locator(".page:not([inert])")).to_be_visible()
+        expect(info.get_by_text("浏览器 2", exact=True)).to_be_visible()
+        check(True)
+        switches[1].click()
+        check(False)
+        capture(tabs[0], out, "same")
+        capture(tabs[2], out, "other")
+        capture(info, out, "monitor")
+        switches[3].click()
+        check(True)
+        switches[0].click()
+        check(False)
+        capture(tabs[1], out, "peer")
+        for p in tabs[:2]:
+            p.locator('#app-menu a[href="users"]').click()
+            expect(p.locator("article h1")).to_have_text("用户与计费")
+        info.locator(".eg-pagehead button").first.click()
+        counts = info.locator(".ant-table-row").filter(has_text="浏览器")
+        expect(counts).to_have_count(2)
+        for idx in range(2):
+            expect(counts.nth(idx).locator("td").last).to_have_text("1")
+        capture(info, out, "after")
+        assert not errors, errors
+    finally:
+        for ctx in contexts:
+            ctx.close()
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Exercise YuSwitch with an isolated SQLite database and local mock provider."
@@ -981,6 +1125,7 @@ def main():
         check_navigation(b, root)
         if args.navigation_only:
             return
+        sync_checks(b, root)
         with ThreadingHTTPServer(("127.0.0.1", 0), Upstream) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
@@ -992,6 +1137,7 @@ def main():
                     scan(b, root, name, mobile, "dark" if name == "dark" else "light")
                     portal_views(b, root, name, mobile, name == "dark")
                 history_checks(b, root, server)
+                adjustment_checks(b, root)
             finally:
                 server.shutdown()
 

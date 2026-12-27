@@ -130,13 +130,16 @@ public sealed class UserService
     }
 
     public async Task<(bool Ok, string Status, long Balance, CreditLedgerEntry? Entry)> AdjustBalanceAsync(
-        int userId, long amountCents, string kind = "recharge", string? reference = null, string? note = null, CancellationToken ct = default)
+        int userId, long amountCents, string kind = "recharge", string? reference = null, string? note = null,
+        CancellationToken ct = default, Guid? operationId = null)
     {
         if (amountCents == 0) return (false, "invalid_amount", 0, null);
         var normKind = string.IsNullOrWhiteSpace(kind) ? "recharge" : kind.Trim().ToLowerInvariant();
         if (normKind is not ("recharge" or "grant" or "adjustment" or "refund"))
             return (false, "invalid_kind", 0, null);
-        var cleanRef = string.IsNullOrWhiteSpace(reference) ? "admin-" + Guid.NewGuid().ToString("N")[..12] : reference.Trim();
+        var cleanRef = string.IsNullOrWhiteSpace(reference)
+            ? "admin-" + (operationId ?? Guid.NewGuid()).ToString("N")[..12]
+            : reference.Trim();
         var cleanNote = note?.Trim() ?? "";
 
         for (var attempt = 0; ; attempt++)
@@ -148,6 +151,21 @@ public sealed class UserService
 
                 var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == userId, ct);
                 if (user is null) return (false, "not_found", 0, null);
+
+                if (operationId is { } op)
+                {
+                    var prior = await db.CreditLedger.AsNoTracking()
+                        .SingleOrDefaultAsync(e => e.UserId == userId && e.OperationId == op, ct);
+                    if (prior is not null)
+                    {
+                        if (prior.AmountCents != amountCents || prior.Kind != normKind ||
+                            prior.Reference != cleanRef || prior.Note != cleanNote)
+                            return (false, "operation_conflict", user.Balance, null);
+                        return (true, "ok", user.Balance, prior);
+                    }
+                }
+                if (amountCents > 0 && user.Balance > long.MaxValue - amountCents)
+                    return (false, "amount_overflow", user.Balance, null);
 
                 var now = DateTime.UtcNow;
                 var nowStr = now.ToString("O");
@@ -163,6 +181,7 @@ public sealed class UserService
                 var entry = new CreditLedgerEntry
                 {
                     UserId = userId,
+                    OperationId = operationId,
                     AmountCents = amountCents,
                     Kind = normKind,
                     Reference = cleanRef,

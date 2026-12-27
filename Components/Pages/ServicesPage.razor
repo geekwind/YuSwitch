@@ -62,7 +62,7 @@ else
             </AntDesign.ActionColumn>
             <AntDesign.ActionColumn Title="状态">
                 <span>
-                    <AntDesign.Switch Checked="@s.Enabled" CheckedChanged="_ => ToggleService(s)" aria-label="@(s.Enabled ? $"停用服务 {s.Name}" : $"启用服务 {s.Name}")" />
+                    <AntDesign.Switch Checked="@s.Enabled" Loading="@toggling.Contains(s.Id)" CheckedChanged="_ => ToggleService(s)" aria-label="@(s.Enabled ? $"停用服务 {s.Name}" : $"启用服务 {s.Name}")" />
                 </span>
             </AntDesign.ActionColumn>
             <AntDesign.ActionColumn Title="模型数" Align="AntDesign.ColumnAlign.Right">
@@ -334,7 +334,7 @@ else
                         </div>
                     </div>
                     <div class="col-md-1">
-                        <AntDesign.Button OnClick="AddModel" Class="w-100">添加模型</AntDesign.Button>
+                        <AntDesign.Button Disabled="@modelSaving" OnClick="AddModel" Class="w-100">添加模型</AntDesign.Button>
                     </div>
                 </div>
                 <AntDesign.Table DataSource="@(models ?? new List<ModelEntity>())" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
@@ -402,13 +402,13 @@ else
                         <AntDesign.ActionColumn Title="操作" Fixed="AntDesign.ColumnFixPlacement.Right">
                             @if (editingModelId == m.Id)
                             {
-                                <AntDesign.Button OnClick="SaveModelEdit" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="me-1">保存</AntDesign.Button>
-                                <AntDesign.Button OnClick="CancelModelEdit" Size="AntDesign.ButtonSize.Small">取消</AntDesign.Button>
+                                <AntDesign.Button Disabled="@modelSaving" OnClick="SaveModelEdit" Type="AntDesign.ButtonType.Primary" Size="AntDesign.ButtonSize.Small" Class="me-1">保存</AntDesign.Button>
+                                <AntDesign.Button Disabled="@modelSaving" OnClick="CancelModelEdit" Size="AntDesign.ButtonSize.Small">取消</AntDesign.Button>
                             }
                             else
                             {
-                                <AntDesign.Button Size="AntDesign.ButtonSize.Small" OnClick="() => StartModelEdit(m)">编辑</AntDesign.Button>
-                                <AntDesign.Button OnClick="() => DeleteModel(m.Id)" OnClickStopPropagation="true" Danger="true" Size="AntDesign.ButtonSize.Small">删除</AntDesign.Button>
+                                <AntDesign.Button Size="AntDesign.ButtonSize.Small" Disabled="@modelSaving" OnClick="() => StartModelEdit(m)">编辑</AntDesign.Button>
+                                <AntDesign.Button Disabled="@modelSaving" OnClick="() => DeleteModel(m.Id)" OnClickStopPropagation="true" Danger="true" Size="AntDesign.ButtonSize.Small">删除</AntDesign.Button>
                             }
                         </AntDesign.ActionColumn>
                     </ChildContent>
@@ -425,6 +425,7 @@ else
     private List<string>? providerTypes;
     private bool showEditor;
     private bool showModels;
+    private bool modelSaving;
     private ServiceEntity editing = new();
     private string editingApiKey = "";
     private string editorTab = "基础";
@@ -538,10 +539,11 @@ else
         showEditor = true;
     }
 
-    private void CloseEditor() => showEditor = false;
+    private void CloseEditor() { if (!saving) showEditor = false; }
 
     private async Task SaveService()
     {
+        if (saving || !showEditor) return;
         saving = true;
         fieldErrors.Clear();
         try
@@ -613,6 +615,10 @@ else
                 Toasts.Error(await resp.Content.ReadAsStringAsync());
             }
         }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            Toasts.Error("无法确认操作结果，请刷新核对后再试。");
+        }
         finally { saving = false; }
     }
 
@@ -633,26 +639,38 @@ else
         return false;
     }
 
+    private readonly HashSet<int> toggling = new();
+
     private async Task ToggleService(ServiceEntity s)
     {
-        var resp = await Http.PutAsJsonAsync($"/admin/services/{s.Id}/enable", new { enabled = !s.Enabled });
-        if (resp.IsSuccessStatusCode)
+        if (!toggling.Add(s.Id)) return;
+        try
         {
-            s.Enabled = !s.Enabled;
-            Toasts.Ok(s.Enabled ? $"「{s.Name}」已启用" : $"「{s.Name}」已停用");
+            using var resp = await Http.PutAsJsonAsync($"/admin/services/{s.Id}/enable", new { enabled = !s.Enabled });
+            if (resp.IsSuccessStatusCode)
+            {
+                s.Enabled = !s.Enabled;
+                Toasts.Ok(s.Enabled ? $"「{s.Name}」已启用" : $"「{s.Name}」已停用");
+            }
+            else
+            {
+                Toasts.Error(await resp.Content.ReadAsStringAsync());
+                await LoadAsync();  // revert the visual toggle
+            }
         }
-        else
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            Toasts.Error(await resp.Content.ReadAsStringAsync());
-            await LoadAsync();  // revert the visual toggle
+            Toasts.Error("无法确认操作结果，请刷新后核对。");
+            await LoadAsync();
         }
+        finally { toggling.Remove(s.Id); }
     }
 
     private async Task CloneService(ServiceEntity s)
     {
         if (confirm is null || !await confirm.ShowAsync(
             $"克隆服务「{s.Name}」及其全部模型？克隆出的副本默认停用。", "克隆服务", "克隆")) return;
-        busy.Add($"clone:{s.Id}");
+        if (!busy.Add($"clone:{s.Id}")) return;
         try
         {
             var resp = await Http.PostAsync($"/admin/services/{s.Id}/clone", null);
@@ -666,10 +684,16 @@ else
     private async Task DeleteService(int id)
     {
         if (confirm is null || !await confirm.ShowAsync("确认删除此服务及其所有模型？", "删除服务", "删除")) return;
-        busy.Add($"del:{id}");
+        if (!busy.Add($"del:{id}")) return;
         try
         {
-            await Http.DeleteAsync($"/admin/services/{id}");
+            using var response = await Http.DeleteAsync($"/admin/services/{id}");
+            if (!response.IsSuccessStatusCode)
+            {
+                Toasts.Error($"服务删除失败（HTTP {(int)response.StatusCode}），请刷新后核对。");
+                await LoadAsync();
+                return;
+            }
             Toasts.Ok("服务已删除");
             await LoadAsync();
         }
@@ -753,6 +777,7 @@ else
 
     private void CloseModels()
     {
+        if (modelSaving) return;
         showModels = false; ++modelsVersion;
         editingModelId = 0;
     }
@@ -767,14 +792,31 @@ else
 
     private void CancelModelEdit() { editingModelId = 0; modelError = null; }
 
-    private async Task SaveModelEdit()
+    private async Task WriteModelAsync(Func<Task> action)
     {
+        if (modelSaving || modelsLoading || !showModels || modelsFailed) return;
+        modelSaving = true;
+        try { await action(); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            modelError = "无法确认变更结果，请重新打开模型列表核对。";
+        }
+        finally { modelSaving = false; }
+    }
+
+    private Task SaveModelEdit() => WriteModelAsync(SaveModelEditCore);
+    private Task AddModel() => WriteModelAsync(AddModelCore);
+    private Task DeleteModel(int id) => WriteModelAsync(() => DeleteModelCore(id));
+
+    private async Task SaveModelEditCore()
+    {
+        if (editingModelId == 0) return;
         if (string.IsNullOrWhiteSpace(editingModel.ModelName))
         {
             modelError = "模型名称不能为空";
             return;
         }
-        var resp = await Http.PutAsJsonAsync($"/admin/models/{editingModel.Id}", editingModel);
+        using var resp = await Http.PutAsJsonAsync($"/admin/models/{editingModel.Id}", editingModel);
         if (!resp.IsSuccessStatusCode)
         {
             modelError = await resp.Content.ReadAsStringAsync();
@@ -788,7 +830,7 @@ else
             await LoadModels();
     }
 
-    private async Task AddModel()
+    private async Task AddModelCore()
     {
         if (modelsService is null) return;
         if (string.IsNullOrWhiteSpace(newModelName)) { modelError = "请输入模型名称"; return; }
@@ -809,7 +851,7 @@ else
         await LoadModels();
     }
 
-    private async Task DeleteModel(int id)
+    private async Task DeleteModelCore(int id)
     {
         if (confirm is null || !await confirm.ShowAsync("确定从此服务删除模型？", "删除模型", "删除")) return;
         using var result = await Http.DeleteAsync($"/admin/models/{id}");

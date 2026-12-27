@@ -178,13 +178,18 @@ function Keys({data,act,busy}) {
 
 function Plans({data,act,busy}) {
   const {modal,message}=App.useApp()
+  const confirming=useRef(false)
   const limit = (title,prefix) => col(title,null,(_,s)=>money(s[prefix+'UsageCny'])+' / '+rate(s[prefix+'LimitCny']))
   const columns = [col('分组','groupName'),col('状态','effectiveStatus',v=>v==='active'?tag('生效中','green'):tag(v,'orange')),
     limit('每日用量 / 限额','daily'),limit('每周用量 / 限额','weekly'),limit('每月用量 / 限额','monthly'),col('到期时间','expiresAt',date)]
   function purchase(p) {
+    if (busy || confirming.current) return
+    confirming.current=true
     message.destroy()
     modal.confirm({centered:true,title:'购买或续期',content:'将从余额扣除 '+money(p.priceCny)+'，购买「'+p.name+'」'+p.validityDays+' 天。',okText:'确认购买',
-      onOk:()=>act('subscriptions/purchase','POST',{planId:p.id},'购买成功')})
+      afterClose:()=>{confirming.current=false},
+      onOk:()=>act('subscriptions/purchase','POST',
+        {planId:p.id,operationId:p.purchaseId,planVersion:p.planVersion},'购买成功')})
   }
   return <>
     <Grid columns={columns} rows={indexed(data.subs.subscriptions)} empty="暂无订阅"/>
@@ -248,8 +253,10 @@ function Portal() {
     } finally {if(version===generation.current) setPending(false)}
   }
   useEffect(()=>{if(pending) refresh()},[])
+  const submitting=useRef(false)
   async function act(path,method,body,success) {
-    if (busy || pending) return false
+    if (submitting.current || busy || pending) return false
+    submitting.current=true
     setBusy(true)
     try {
       await request(path,method,body)
@@ -261,7 +268,7 @@ function Portal() {
       if (e.status===401) expired()
       message.error(e.message)
       return false
-    } finally {setBusy(false)}
+    } finally {submitting.current=false;setBusy(false)}
   }
   const notice=error?<Alert message={error} type="error" showIcon action={<Button disabled={busy||pending} onClick={refresh}>重新加载</Button>}/>:null
   if (!data) return pending?<div className="auth-wrap"><Spin size="large"/></div>:notice||<Login onLogin={refresh}/>

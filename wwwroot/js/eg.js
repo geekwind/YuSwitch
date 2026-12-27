@@ -107,3 +107,14 @@ window.egScrollToTop = function () {
             document.documentElement.setAttribute('data-rail', 'collapsed');
     } catch (e) { /* ignore */ }
 })();
+
+// Scope the automatic refresh preference to tabs of this origin and browser profile.
+window.egLogTabGroup = function (fallback) {
+    try {
+        const key = 'eg-log-tab-group';
+        const current = localStorage.getItem(key);
+        if (current && /^[a-f0-9]{32}$/.test(current)) return current;
+        localStorage.setItem(key, fallback);
+    } catch { /* Private storage is unavailable, so only this tab participates. */ }
+    return fallback;
+};

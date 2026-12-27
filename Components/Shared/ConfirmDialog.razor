@@ -1,4 +1,5 @@
 @using AntDesign
+@implements IDisposable
 @* Shared Ant Design confirmation modal. *@
 <Modal Title="@Title" Visible="@visible" OnOk="Confirm" OnCancel="Cancel" OkText="@ConfirmText" CancelText="@("取消")" Centered="true" MaskClosable="false">
     <p>@Message</p>
@@ -14,15 +15,17 @@
 
     public Task<bool> ShowAsync(string message, string? title = null, string? confirmText = null)
     {
+        if (visible) return Task.FromResult(false);
         Message = message;
         if (title is not null) Title = title;
         if (confirmText is not null) ConfirmText = confirmText;
         visible = true;
-        tcs = new TaskCompletionSource<bool>();
+        tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         StateHasChanged();
         return tcs.Task;
     }
 
+    public void Dispose() => tcs?.TrySetResult(false);
     private Task Confirm(MouseEventArgs _) { Close(true); return Task.CompletedTask; }
     private Task Cancel(MouseEventArgs _) { Close(false); return Task.CompletedTask; }
     private void Close(bool result) { visible = false; tcs?.TrySetResult(result); StateHasChanged(); }

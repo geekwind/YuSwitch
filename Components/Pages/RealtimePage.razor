@@ -17,7 +17,7 @@
 <Row Gutter="16" Class="console-metrics">
     <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="new-log 订阅者" Value="@newLogCount" /></Card></Col>
     <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="service-state 订阅者" Value="@serviceStateCount" /></Card></Col>
-    <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="总连接数" Value="@totalConnections" /></Card></Col>
+    <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="订阅总数" Value="@totalSubscriptions" /></Card></Col>
     <Col Xs="12" Sm="12" Xl="6"><Card Class="eg-ant-card"><Statistic Title="最后广播" Value="@lastBroadcast" /></Card></Col>
 </Row>
 
@@ -46,18 +46,18 @@
 </Card>
 
 <Card Class="eg-ant-card mb-3" Title="跨标签页同步状态">
-        @if (syncUsers.Count == 0)
+        @if (logTabs.Count == 0)
         {
-            <div class="eg-empty" role="status"><strong>暂无跨标签页同步用户</strong><span>当前没有共享自动刷新设置的活动标签页。</span></div>
+            <div class="eg-empty" role="status"><strong>暂无参与同步的浏览器</strong><span>当前没有共享自动刷新设置的活动标签页。</span></div>
         }
         else
         {
-            <AntDesign.Table DataSource="@(syncUsers)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
+            <AntDesign.Table DataSource="@(logTabs)" Size="AntDesign.TableSize.Small" HidePagination="true" PageSize="@(int.MaxValue)" ScrollX="max-content">
                 <ChildContent Context="kv">
-                    <AntDesign.ActionColumn Title="用户 Key">
+                    <AntDesign.ActionColumn Title="浏览器">
                         <code>@kv.Key</code>
                     </AntDesign.ActionColumn>
-                    <AntDesign.ActionColumn Title="标签页数" Align="AntDesign.ColumnAlign.Right">
+                    <AntDesign.ActionColumn Title="日志标签页数" Align="AntDesign.ColumnAlign.Right">
                         @kv.Value
                     </AntDesign.ActionColumn>
                 </ChildContent>
@@ -69,10 +69,10 @@
 @code {
     private int newLogCount;
     private int serviceStateCount;
-    private int totalConnections;
+    private int totalSubscriptions;
     private string lastBroadcast = "—";
     private Dictionary<string, int> subscribers = new();
-    private Dictionary<string, int> syncUsers = new();
+    private Dictionary<string, int> logTabs = new();
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
@@ -80,7 +80,7 @@
     {
         newLogCount = Notifications.SubscriberCount("new-log");
         serviceStateCount = Notifications.SubscriberCount("service-state");
-        totalConnections = newLogCount + serviceStateCount;
+        totalSubscriptions = newLogCount + serviceStateCount;
 
         var lastBcast = Notifications.GetLastBroadcastTime("new-log");
         lastBroadcast = lastBcast?.ToLocalTime().ToString("HH:mm:ss") ?? "—";
@@ -92,8 +92,7 @@
             ["service-state"] = serviceStateCount,
         };
 
-        // Sync users - we'll expose this via a method on the service
-        syncUsers = Notifications.GetUserConnectionCounts();
+        logTabs = Notifications.GetLogTabCounts();
 
         await Task.CompletedTask;
     }

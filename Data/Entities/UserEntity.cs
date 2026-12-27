@@ -49,6 +49,8 @@ public class CreditLedgerEntry
     public long Id { get; set; }
     public int UserId { get; set; }
     public UserEntity? User { get; set; }
+    // Optional per-action token shared by manual adjustments and portal purchases.
+    public Guid? OperationId { get; set; }
     public long AmountCents { get; set; }
     public string Kind { get; set; } = "grant";
     public string Reference { get; set; } = "";

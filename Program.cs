@@ -240,6 +240,7 @@ builder.Services.AddSingleton<GatewayService>();
 // --- Blazor ---
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
+builder.Services.AddScoped<AntDesign.JsInterop.DomEventService, ServerDomEventService>();
 builder.Services.AddAntDesign();
 // HttpClient for Blazor components. NavigationManager resolves in both the
 // prerender scope and the interactive circuit scope (where HttpContext is
@@ -348,6 +349,11 @@ using (var scope = app.Services.CreateScope())
         await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "UserSessions" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "UserId" INTEGER NOT NULL, "TokenHash" TEXT NOT NULL, "ExpiresAt" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, "IpAddress" TEXT NULL, "RevokedAt" TEXT NULL, FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE);""");
         await db.Database.ExecuteSqlRawAsync("""CREATE UNIQUE INDEX IF NOT EXISTS "IX_UserSessions_TokenHash" ON "UserSessions" ("TokenHash");""");
         await db.Database.ExecuteSqlRawAsync("""CREATE TABLE IF NOT EXISTS "CreditLedger" ("Id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "UserId" INTEGER NOT NULL, "AmountCents" INTEGER NOT NULL, "Kind" TEXT NOT NULL, "Reference" TEXT NOT NULL, "Note" TEXT NOT NULL, "CreatedAt" TEXT NOT NULL, FOREIGN KEY ("UserId") REFERENCES "Users" ("Id") ON DELETE CASCADE);""");
+        await AddColumnIfMissingAsync(db, "CreditLedger", "OperationId", "TEXT NULL");
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_CreditLedger_UserId_OperationId"
+            ON "CreditLedger" ("UserId", "OperationId") WHERE OperationId IS NOT NULL;
+            """);
         await AddColumnIfMissingAsync(db, "ApiKeys", "UserId", "INTEGER NULL");
         await AddColumnIfMissingAsync(db, "Users", "Username", "TEXT NOT NULL DEFAULT ''");
         await AddColumnIfMissingAsync(db, "Users", "Balance", "INTEGER NOT NULL DEFAULT 0");
